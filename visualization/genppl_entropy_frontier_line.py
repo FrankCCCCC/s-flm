@@ -59,6 +59,7 @@ STYLE = {'mdlm': ('MDLM', '#1f77b4'), 'duo': ('DUO', '#ff7f0e'),
          'eflm': ('EFLM (exact vel.)', '#bcbd22'),
          'eflm-k1': ('EFLM (k=1 vel.)', '#8c564b'),
          'eflm-sde': ('EFLM (SDE eta*, exact vel.)', '#e377c2'),
+         'hbfm': ('HBFM (exact vel.)', '#000000'),   # --extra cells; tab10 is used up
          'hbfm-ada': ('HBFM adaptive curv. (exact vel.)', '#d62728'),
          'hbfm-fix': ('HBFM fixed curv. (exact vel.)', '#17becf'),
          'hbfm-ada-k1': ('HBFM adaptive curv. (k=1 vel.)', '#d62728'),

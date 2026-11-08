@@ -14,8 +14,6 @@ OUTPUT_DIR="${OUTPUT_DIR:-${REPO_ROOT}/outputs/tinystories/eval/hbfm}"
 DEVICES="${DEVICES:-1}"
 EVAL_BS="${EVAL_BS:-16}"
 STEPS="${STEPS:-180}"
-TEMPERATURE="${TEMPERATURE:-1.0}"
-RUN_PPL_EVAL="${RUN_PPL_EVAL:-true}"   # false: GenPPL pass only
 VELOCITY="${VELOCITY:-exact}"
 TOPK_VELOCITY="${TOPK_VELOCITY:-1}"       # -1 = posterior-mean drift over the whole vocabulary
 NOISE_REMOVAL="${NOISE_REMOVAL:-greedy}"
