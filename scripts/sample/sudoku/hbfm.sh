@@ -17,9 +17,11 @@ PROD_FACTOR_DIM="${PROD_FACTOR_DIM:-${FACTOR_DIM}}"   # hydra value of algo.prod
 PROD_FACTOR_CURV="${PROD_FACTOR_CURV:-${GAUSS_CURV}}" # hydra value of algo.prod_factor_gaussian_curvature: a float or a list; GAUSS_CURV stays the scalar |K| used for the unit-time conversions
 CURV_BOUND="${CURV_BOUND:-1.0}"         # adaptive curvature bound (algo.curvature_bound); must match training, it adds an output channel
 INIT="${INIT:-ngpt}"
-HYLA_DIM="${HYLA_DIM:-null}"           # HyLa feature dim; must match training (null = off)
-HYLA_RADIUS_CAP="${HYLA_RADIUS_CAP:-null}"   # must match training
-HYLA_CONCAT_STATE="${HYLA_CONCAT_STATE:-false}"   # must match training
+RANDOM_FEATURE_TYPE="${RANDOM_FEATURE_TYPE:-null}"   # must match training: null = the Poincaré coordinates / sphere
+SPHERE_DEGREE="${SPHERE_DEGREE:-4}"   # sphere map only; must match training
+SPHERE_RADIAL_SCALES="${SPHERE_RADIAL_SCALES:-[1,2,4,8,16,32]}"   # must match training
+SPHERE_RADIAL_TYPE="${SPHERE_RADIAL_TYPE:-exp_decay}"   # must match training (no checkpoint key)
+SPHERE_MC_SAMPLES="${SPHERE_MC_SAMPLES:-null}"   # MC sphere features at sampling; may differ from training (null = exact closed form, the MC map's mean)
 SEED="${SEED:-1}"                      # seed of the ppl_eval pass (the (t, noise) draws) and of the board sampler
 UNIT_PROPOSAL_RATE="${UNIT_PROPOSAL_RATE:-20}"
 READOUT_PRECISION="${READOUT_PRECISION:-float32}"
@@ -60,9 +62,11 @@ python -u -m main \
     model=tiny-hyperbolic-dit \
     model.embed_dim=${EMBED_DIM} \
     model.init="${INIT}" \
-    model.hyla_dim=${HYLA_DIM} \
-    model.hyla_radius_cap=${HYLA_RADIUS_CAP} \
-    model.hyla_concat_state=${HYLA_CONCAT_STATE} \
+    model.random_feature_type=${RANDOM_FEATURE_TYPE} \
+    model.sphere_degree=${SPHERE_DEGREE} \
+    model.sphere_radial_scales="${SPHERE_RADIAL_SCALES}" \
+    model.sphere_radial_type=${SPHERE_RADIAL_TYPE} \
+    model.sphere_mc_samples=${SPHERE_MC_SAMPLES} \
     algo=hbfm \
     algo.prod_factor_dim="${PROD_FACTOR_DIM}" \
     algo.prod_factor_gaussian_curvature="${PROD_FACTOR_CURV}" \

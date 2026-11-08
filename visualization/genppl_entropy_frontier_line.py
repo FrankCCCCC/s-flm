@@ -307,6 +307,9 @@ def main():
                  help='EFLM SDE x T cells (experiments/eflm_sde_temp)')
   p.add_argument('--eflm-sde-eta', nargs='+', default=[],
                  help='chosen eta per NFE, e.g. 32:4 64:16 128:32')
+  p.add_argument('--extra', nargs='+', default=[],
+                 help='more frontier dirs with their own LR, DIR:LR (e.g. the HBFM '
+                 'cells, outputs/claude_test_hbfm_frontier:3e-4)')
   p.add_argument('--eflm-dir', default='outputs/eflm_sde',
                  help="EFLM cells (experiments/eflm_sde); '' to disable")
   p.add_argument('--hbfm-dir', default='',
@@ -326,6 +329,9 @@ def main():
   assert cells, f'no frontier samples_genppl.json under {args.dir}'
   if args.eflm_dir:
     cells += load_eflm(args.eflm_dir)
+  for spec in args.extra:
+    d, lr = spec.rsplit(':', 1)
+    cells += load(d, lr)
   if args.eflm_sde_dir:
     cells += load_eflm_sde(args.eflm_sde_dir,
                            {int(k): float(v) for k, v in
