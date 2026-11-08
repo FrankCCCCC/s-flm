@@ -1,27 +1,23 @@
-# Persistent network + /home storage for the Slurm cluster in ml-slurm-hyperdlm.yaml.
+# Persistent network + /home storage for the Slurm cluster in ml_slurm_hyperdlm.yaml.
 # It is its own deployment, so redeploying, resizing or destroying the cluster never touches the VPC or the
-# data. Deploy it once, before the cluster:
+# data. Deploy it once with gcp_storage_deploy_ssd.sh, before gcp_slurm_deploy.sh (which looks up its IP).
+# Deploy this or hyperdlm_storage_hdd.yaml, not both: they create the same network.
 #
-#   gcluster create gcp/hyperdlm-storage-hdd.yaml
-#   gcluster deploy hyperdlm-storage-hdd
-#   gcloud filestore instances describe hyperdlm-home --zone us-central1-a --project hyper-dlm \
-#     --format='value(networks[0].ipAddresses[0])'    # -> vars.home_server_ip in ml-slurm-hyperdlm.yaml
-#
-# Only `gcluster destroy hyperdlm-storage-hdd` deletes it, and that deletes every file on /home: Filestore
+# Only `gcluster destroy hyperdlm-storage-ssd` deletes it, and that deletes every file on /home: Filestore
 # deletion protection is not available on the Basic tiers. Destroy the cluster first (it uses this network).
 
-blueprint_name: hyperdlm-storage-hdd
+blueprint_name: hyperdlm-storage-ssd
 
 vars:
   project_id: hyper-dlm
-  deployment_name: hyperdlm-storage-hdd
+  deployment_name: hyperdlm-storage-ssd
   region: us-central1
   zone: us-central1-a
 
 deployment_groups:
 - group: primary
   modules:
-  # fixed names: ml-slurm-hyperdlm.yaml attaches to them with pre-existing-vpc
+  # fixed names: ml_slurm_hyperdlm.yaml attaches to them with pre-existing-vpc
   - id: network
     source: modules/network/vpc
     settings:
@@ -39,7 +35,7 @@ deployment_groups:
     source: modules/file-system/filestore
     use: [network, private_service_access]
     settings:
-      name: hyperdlm-home   # fixed name, to look up its IP (above); the share is the default `nfsshare`
+      name: hyperdlm-home-ssd   # fixed name, to look up its IP; the share is the default `nfsshare`
       local_mount: /home
       size_gb: 2560
-      filestore_tier: BASIC_HDD
+      filestore_tier: BASIC_SSD

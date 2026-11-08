@@ -21,7 +21,7 @@ vars:
   deployment_name: ml-slurm-hyperdlm
   region: us-central1
   zone: us-central1-a
-  home_server_ip: "{SET_ME}"   # IP of the hyperdlm-home Filestore; gcp_slurm_deploy.sh looks it up and passes it with --vars
+  home_server_ip: "{SET_ME}"   # IP of the /home Filestore; gcp_slurm_deploy.sh looks it up and passes it with --vars
   zones:
   - us-central1-a
   - us-central1-b

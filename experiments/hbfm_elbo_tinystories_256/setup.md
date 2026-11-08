@@ -1,4 +1,4 @@
-## GOAL
+## GOAL 1
 
 Read Agent.md, train HBFM on tinystories with ada curv and discrete-time ELBO loss. Since computing ELBO is time exhausted, implement MC on words to compute ELBO to accelerate it. Choose a proper MC sample count for the MC ELBO. 
 
@@ -7,6 +7,18 @@ For training, I want to find a best hyperparameter for HBFM trained on NELBO los
 In the meantime, I wonder if tuning the TIME_RANGE_UPPER_BOUND vary the variance and expectation of the NLEBO? which is better (lower final valid NELBO)? tunc_exp (finite time horizon) or exp (infinite time horizon)? Pick a proper hyperparameter then show it
 
 Use WandB API key in .wandb.env to upload the metric to WandB, project name: hbfm_elbo_tinystories_256
+
+## GOAL 2
+
+Read Agent.md, train HBFM on tinystories with ada curv and discrete-time ELBO loss.
+
+For training, I want to find a best hyperparameter for HBFM trained on NELBO loss to achieve lowest valid NELBO ASAP, tune number of component of product manifold and forwar_type and random feature, accordinly, tune curvature, CURV_BOUND, TIME_RANGE_UPPER_BOUND, PROPOSAL_RATE, time_conversion_mode, ELBO_NUM_WORDS, pretrained word embedding for lowest valid NELBO. I guess all of them above affact variance. Do early stopping at 1/3 (NELBO should < 2.6) and 1/5 (NELBO should < 3.0) when training NELBO is not good to speed up the sweep. Or you can figure out a better early stop strategy
+
+In the meantime, I wonder if tuning the number of component of product manifold, forward_type and random feature vary the variance and expectation of the NLEBO? which is better (lower final valid NELBO)? More or less component of product manifold? Does forward_type=horosphere help? Does a proper random feature brings better valid NELBO?
+
+Use WandB API key in .wandb.env to upload the metric to WandB, project name: hbfm_elbo_tinystories_256
+
+## Common Hyperparameters
 
 Shared by both bases
 - Model: DiT (768 hidden, 12 layers, 12 heads), naive readout (`FORWARD_TYPE=naive`), readout in float32 (`READOUT_PRECISION=float32`)
@@ -49,8 +61,14 @@ at `T_MAX` = T alongside it.
 
 ## Results
 
+### GOALA 1
+
 `RESULTS.md`: best validation NELBO **1.6832** at 30k (target 1.7), the final recipe, the answers, the stage and
 final NELBO tables, and the ub mean/variance study. Design and early-stopping rule: `EXPERIMENT.md`. Jobs: `status.md`.
+
+### GOAL 2
+
+Not ready
 
 ---
 

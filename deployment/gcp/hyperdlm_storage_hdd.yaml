@@ -1,11 +1,7 @@
-# Persistent network + /home storage for the Slurm cluster in ml-slurm-hyperdlm.yaml.
+# Persistent network + /home storage for the Slurm cluster in ml_slurm_hyperdlm.yaml.
 # It is its own deployment, so redeploying, resizing or destroying the cluster never touches the VPC or the
-# data. Deploy it once, before the cluster:
-#
-#   gcluster create gcp/hyperdlm-storage-hdd.yaml
-#   gcluster deploy hyperdlm-storage-hdd
-#   gcloud filestore instances describe hyperdlm-home --zone us-central1-a --project hyper-dlm \
-#     --format='value(networks[0].ipAddresses[0])'    # -> vars.home_server_ip in ml-slurm-hyperdlm.yaml
+# data. Deploy it once with gcp_storage_deploy_hdd.sh, before gcp_slurm_deploy.sh (which looks up its IP).
+# Deploy this or hyperdlm_storage_ssd.yaml, not both: they create the same network.
 #
 # Only `gcluster destroy hyperdlm-storage-hdd` deletes it, and that deletes every file on /home: Filestore
 # deletion protection is not available on the Basic tiers. Destroy the cluster first (it uses this network).
@@ -21,7 +17,7 @@ vars:
 deployment_groups:
 - group: primary
   modules:
-  # fixed names: ml-slurm-hyperdlm.yaml attaches to them with pre-existing-vpc
+  # fixed names: ml_slurm_hyperdlm.yaml attaches to them with pre-existing-vpc
   - id: network
     source: modules/network/vpc
     settings:
@@ -39,7 +35,7 @@ deployment_groups:
     source: modules/file-system/filestore
     use: [network, private_service_access]
     settings:
-      name: hyperdlm-home   # fixed name, to look up its IP (above); the share is the default `nfsshare`
+      name: hyperdlm-home-hdd   # fixed name, to look up its IP; the share is the default `nfsshare`
       local_mount: /home
       size_gb: 2560
       filestore_tier: BASIC_HDD
