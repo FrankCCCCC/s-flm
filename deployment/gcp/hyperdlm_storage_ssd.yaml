@@ -1,0 +1,45 @@
+# Persistent network + /home storage for the Slurm cluster in ml-slurm-hyperdlm.yaml.
+# It is its own deployment, so redeploying, resizing or destroying the cluster never touches the VPC or the
+# data. Deploy it once, before the cluster:
+#
+#   gcluster create gcp/hyperdlm-storage-hdd.yaml
+#   gcluster deploy hyperdlm-storage-hdd
+#   gcloud filestore instances describe hyperdlm-home --zone us-central1-a --project hyper-dlm \
+#     --format='value(networks[0].ipAddresses[0])'    # -> vars.home_server_ip in ml-slurm-hyperdlm.yaml
+#
+# Only `gcluster destroy hyperdlm-storage-hdd` deletes it, and that deletes every file on /home: Filestore
+# deletion protection is not available on the Basic tiers. Destroy the cluster first (it uses this network).
+
+blueprint_name: hyperdlm-storage-hdd
+
+vars:
+  project_id: hyper-dlm
+  deployment_name: hyperdlm-storage-hdd
+  region: us-central1
+  zone: us-central1-a
+
+deployment_groups:
+- group: primary
+  modules:
+  # fixed names: ml-slurm-hyperdlm.yaml attaches to them with pre-existing-vpc
+  - id: network
+    source: modules/network/vpc
+    settings:
+      network_name: hyperdlm-net
+      subnetwork_name: hyperdlm-primary-subnet
+
+  # Private Service Access (PSA) requires the compute.networkAdmin role which is
+  # included in the Owner role, but not Editor.
+  # https://cloud.google.com/vpc/docs/configure-private-services-access#permissions
+  - id: private_service_access
+    source: community/modules/network/private-service-access
+    use: [network]
+
+  - id: homefs
+    source: modules/file-system/filestore
+    use: [network, private_service_access]
+    settings:
+      name: hyperdlm-home   # fixed name, to look up its IP (above); the share is the default `nfsshare`
+      local_mount: /home
+      size_gb: 2560
+      filestore_tier: BASIC_HDD
