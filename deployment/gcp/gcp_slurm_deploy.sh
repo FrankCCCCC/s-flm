@@ -1,6 +1,20 @@
-gcloud filestore instances describe hyperdlm-home --zone us-central1-a --project hyper-dlm \
-  --format='value(networks[0].ipAddresses[0])'
-# 2. put that IP into vars.home_server_ip in gcp/ml-slurm-hyperdlm.yaml (currently SET_ME)
-# 3. cluster, as often as you like
-gcluster create gcp/ml-slurm-hyperdlm.yaml -w
-gcluster deploy ml-slurm-hyperdlm
+#!/bin/bash
+# Create or update the Slurm cluster of ml_slurm_hyperdlm.yaml. The storage deployment
+# (gcp_storage_deploy_hdd.sh) must exist: this looks up its Filestore IP, passes it to the blueprint as
+# vars.home_server_ip, and deploys. Extra arguments go to `gcluster deploy`, e.g.
+#   bash gcp_slurm_deploy.sh --skip packer     # keep the current image
+set -euo pipefail
+cd "$(dirname "$0")"
+
+PROJECT=hyper-dlm      # must match the blueprints' vars
+ZONE=us-central1-a
+FILESTORE=hyperdlm-home
+
+IP=$(gcloud filestore instances describe "${FILESTORE}" --zone "${ZONE}" --project "${PROJECT}" \
+  --format='value(networks[0].ipAddresses[0])') \
+  || { echo "no Filestore ${FILESTORE} in ${ZONE}: run gcp_storage_deploy_hdd.sh first" >&2; exit 1; }
+[[ "${IP}" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "unexpected Filestore IP '${IP}'" >&2; exit 1; }
+echo "home Filestore ${FILESTORE}: ${IP}"
+
+gcluster create ml_slurm_hyperdlm.yaml -w --vars "home_server_ip=${IP}"
+gcluster deploy ml-slurm-hyperdlm "$@"
