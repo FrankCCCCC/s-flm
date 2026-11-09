@@ -16,9 +16,9 @@ For training, I want to find a best hyperparameter for HBFM trained on NELBO los
 
 In the meantime, I wonder if tuning the number of component of product manifold, forward_type and random feature vary the variance and expectation of the NLEBO? which is better (lower final valid NELBO)? More or less component of product manifold? Does forward_type=horosphere help? Does a proper random feature brings better valid NELBO?
 
-Use WandB API key in .wandb.env to upload the metric to WandB, project name: hbfm_elbo_tinystories_256
+Use WandB API key in .wandb.env to upload the metric to WandB, project name: hbfm_elbo_tinystories_256 . Enable the wandb for this experiment
 
-Conduct experiments on desa partition and GCP, use desa first, since GCP is costly. Copy the results from GCP to outputs/hbfm_elbo_tinystories_256 periodically.
+Conduct experiments on desa partition and GCP (in project hyper-dlm with sc3379@cornell.edu account), use desa first, since GCP is costly. Don't use ch2263 for this experiment, use GCP instead. Copy the results from GCP to outputs/hbfm_elbo_tinystories_256 periodically.
 
 ## Common Hyperparameters
 
