@@ -10,13 +10,15 @@ Use WandB API key in .wandb.env to upload the metric to WandB, project name: hbf
 
 ## GOAL 2
 
-Read Agent.md, train HBFM on tinystories with ada curv and discrete-time ELBO loss.
+Read Agent.md, train HBFM on tinystories with discrete-time NELBO loss to achieve lower valid NELBO than MDLM.
 
-For training, I want to find a best hyperparameter for HBFM trained on NELBO loss to achieve lowest valid NELBO ASAP, tune number of component of product manifold and forwar_type and random feature, accordinly, tune curvature, CURV_BOUND, TIME_RANGE_UPPER_BOUND, PROPOSAL_RATE, time_conversion_mode, ELBO_NUM_WORDS, pretrained word embedding for lowest valid NELBO. I guess all of them above affact variance. Do early stopping at 1/3 (NELBO should < 2.6) and 1/5 (NELBO should < 3.0) when training NELBO is not good to speed up the sweep. Or you can figure out a better early stop strategy
+For training, I want to find a best hyperparameter for HBFM trained on NELBO loss to achieve lowest valid NELBO, surpassing MDLM ASAP, tune number of component of product manifold and forwar_type and random feature, accordinly, tune curvature, CURV_BOUND, TIME_RANGE_UPPER_BOUND, PROPOSAL_RATE, time_conversion_mode, ELBO_NUM_WORDS, pretrained word embedding for lowest valid NELBO. I guess all of them above affact variance. Do early stopping at 1/3 (NELBO should < 2.6) and 1/5 (NELBO should < 3.0) when training NELBO is not good to speed up the sweep. Or you can figure out a better early stop strategy
 
 In the meantime, I wonder if tuning the number of component of product manifold, forward_type and random feature vary the variance and expectation of the NLEBO? which is better (lower final valid NELBO)? More or less component of product manifold? Does forward_type=horosphere help? Does a proper random feature brings better valid NELBO?
 
 Use WandB API key in .wandb.env to upload the metric to WandB, project name: hbfm_elbo_tinystories_256
+
+Conduct experiments on desa partition and GCP, use desa first, since GCP is costly. Copy the results from GCP to outputs/hbfm_elbo_tinystories_256 periodically.
 
 ## Common Hyperparameters
 
