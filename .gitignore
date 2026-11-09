@@ -193,3 +193,7 @@ experiments/*/logs/
 outputs_old/
 **.env
 **/data/
+
+deployment/gcp/hyperdlm-storage-hdd/
+deployment/gcp/hyperdlm-storage-ssd/
+deployment/gcp/ml-slurm-hyperdlm/
