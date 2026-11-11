@@ -17,12 +17,13 @@
 blueprint_name: ml-slurm-hyperdlm
 
 vars:
-  project_id:  hyper-dlm
+  project_id:  leave-one-out
   deployment_name: ml-slurm-hyperdlm
-  region: us-central1
+  region: us-central1   # leave-one-out allows US locations only (cornell.edu organization policy); the only US
+                        # region with A100 40GB and 80GB, L4 and n2
   zone: us-central1-a
   home_server_ip: "{SET_ME}"   # IP of the /home Filestore; gcp_slurm_deploy.sh looks it up and passes it with --vars
-  zones:
+  zones:   # a2-highgpu (40GB) is in all four, a2-ultragpu (80GB) only in -a and -c
   - us-central1-a
   - us-central1-b
   - us-central1-c
@@ -53,6 +54,14 @@ deployment_groups:
     settings:
       network_name: hyperdlm-net
       subnetwork_name: hyperdlm-primary-subnet
+
+  # the network's us-east5 subnet, for the a100_80g_x8_use5 nodeset
+  - id: network_use5
+    source: modules/network/pre-existing-vpc
+    settings:
+      network_name: hyperdlm-net
+      subnetwork_name: hyperdlm-use5-subnet
+      region: us-east5
 
   - id: homefs
     source: modules/file-system/pre-existing-network-storage
@@ -203,7 +212,7 @@ deployment_groups:
     source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
     use: [network]
     settings:
-      node_count_dynamic_max: 20
+      node_count_dynamic_max: 32   # NVIDIA_A100_GPUS 32 (leave-one-out us-central1, 2026-11-10), shared with a100_40g_x8
       bandwidth_tier: gvnic_enabled
       machine_type: a2-highgpu-1g
       instance_image: $(vars.new_image)
@@ -215,12 +224,47 @@ deployment_groups:
       partition_name: a100-40g-x1   # partition names must match ^[a-z][a-z0-9-]*$ (no underscores)
       is_default: true
 
+  # 8x A100 40GB: offered in all four us-central1 zones (fallback when a2-ultragpu-8g is stocked out)
+  - id: a100_40g_x8_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 4   # NVIDIA_A100_GPUS 32 / 8 (shared with a100_40g_x1)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-8g
+      enable_placement: false
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x8_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x8_nodeset]
+    settings:
+      partition_name: a100-40g-x8
+
+  # 8x A100 40GB: offered in all four us-central1 zones (fallback when a2-ultragpu-8g is stocked out)
+  - id: a100_40g_x8_spot_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 16   # PREEMPTIBLE_NVIDIA_A100_GPUS 128 / 8 (A2_CPUS 2000 / 96 would allow 20; PREEMPTIBLE_CPUS 0)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-8g
+      enable_placement: false
+      enable_spot_vm: true
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x8_spot_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x8_spot_nodeset]
+    settings:
+      partition_name: a100-40g-x8-spot
+
   # 1x A100 80GB: memory-heavy single-GPU work (horosphere readout, NELBO training)
   - id: a100_80g_x1_nodeset
     source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
     use: [network]
     settings:
-      node_count_dynamic_max: 20
+      node_count_dynamic_max: 16   # NVIDIA_A100_80GB_GPUS 16 (leave-one-out us-central1), shared with a100_80g_x8
       bandwidth_tier: gvnic_enabled
       machine_type: a2-ultragpu-1g
       instance_image: $(vars.new_image)
@@ -237,7 +281,7 @@ deployment_groups:
     source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
     use: [network]
     settings:
-      node_count_dynamic_max: 2   # 16 GPUs: keep within the NVIDIA_A100_80GB_GPUS quota
+      node_count_dynamic_max: 2   # NVIDIA_A100_80GB_GPUS 16 / 8 (shared with a100_80g_x1)
       bandwidth_tier: gvnic_enabled
       machine_type: a2-ultragpu-8g
       enable_placement: false   # single-VM jobs need no compact placement
@@ -250,13 +294,36 @@ deployment_groups:
       partition_name: a100-80g-x8
       exclusive: false   # jobs request --gres=gpu:<n>, so several can share one VM
 
+  # 8x A100 80GB in us-east5, for when us-central1 is stocked out: the only US-east region where a2-ultragpu-8g
+  # scored high (capacity advisor, 2026-11-10). Its nodes mount /home from us-central1 over NFS (cross-region:
+  # slower, and inter-region traffic is billed).
+  - id: a100_80g_x8_use5_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network_use5]
+    settings:
+      region: us-east5   # region, zone and zones override the us-central1 deployment vars
+      zone: us-east5-a
+      zones: [us-east5-a, us-east5-b]   # the us-east5 zones offering a2-ultragpu-8g
+      node_count_dynamic_max: 1   # NVIDIA_A100_80GB_GPUS 8 / 8 (leave-one-out us-east5; A2_CPUS 1000)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-ultragpu-8g
+      enable_placement: false
+      instance_image: $(vars.new_image)
+
+  - id: a100_80g_x8_use5_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_80g_x8_use5_nodeset]
+    settings:
+      partition_name: a100-80g-x8-use5
+      exclusive: false   # as a100-80g-x8
+
   # the same VMs as spot: much cheaper but reclaimable at any time; submit with --requeue
   # (resubmitting the same OUTPUT_DIR resumes from checkpoints/last.ckpt)
   - id: a100_80g_x8_spot_nodeset
     source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
     use: [network]
     settings:
-      node_count_dynamic_max: 2   # PREEMPTIBLE_NVIDIA_A100_80GB_GPUS quota
+      node_count_dynamic_max: 8   # PREEMPTIBLE_NVIDIA_A100_80GB_GPUS 64 / 8 (A2_CPUS 2000 shared by all A2 nodesets)
       bandwidth_tier: gvnic_enabled
       machine_type: a2-ultragpu-8g
       enable_placement: false
@@ -275,7 +342,7 @@ deployment_groups:
     source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
     use: [network]
     settings:
-      node_count_dynamic_max: 20
+      node_count_dynamic_max: 50   # NVIDIA_L4_GPUS 50 (leave-one-out us-central1; CPUS 3000, G2 has no family CPU quota)
       bandwidth_tier: gvnic_enabled
       machine_type: g2-standard-8   # 8 vCPU / 32 GB
       instance_image: $(vars.new_image)
@@ -292,7 +359,7 @@ deployment_groups:
     source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
     use: [network]
     settings:
-      node_count_dynamic_max: 2
+      node_count_dynamic_max: 12   # a cap, not the quota: N2_CPUS 3000 (leave-one-out us-central1) would allow 93
       bandwidth_tier: gvnic_enabled
       machine_type: n2-standard-32
       instance_image: $(vars.new_image)
@@ -315,8 +382,11 @@ deployment_groups:
     use:
     - network
     - a100_40g_x1_partition
+    - a100_40g_x8_partition
+    - a100_40g_x8_spot_partition
     - a100_80g_x1_partition
     - a100_80g_x8_partition
+    - a100_80g_x8_use5_partition
     - a100_80g_x8_spot_partition
     - l4_24g_x1_partition
     - cpu_partition

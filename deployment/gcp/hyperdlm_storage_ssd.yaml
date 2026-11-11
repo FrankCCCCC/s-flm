@@ -9,20 +9,31 @@
 blueprint_name: hyperdlm-storage-ssd
 
 vars:
-  project_id: hyper-dlm
+  project_id: leave-one-out
   deployment_name: hyperdlm-storage-ssd
-  region: us-central1
+  region: us-central1   # leave-one-out allows US locations only (cornell.edu organization policy)
   zone: us-central1-a
 
 deployment_groups:
 - group: primary
   modules:
-  # fixed names: ml_slurm_hyperdlm.yaml attaches to them with pre-existing-vpc
+  # fixed names: ml_slurm_hyperdlm.yaml attaches to them with pre-existing-vpc. The module creates a Cloud Router +
+  # NAT in each subnet's region; the internal-traffic firewall rule covers 10.0.0.0/9 (both subnets).
   - id: network
     source: modules/network/vpc
     settings:
       network_name: hyperdlm-net
-      subnetwork_name: hyperdlm-primary-subnet
+      subnetworks:
+      - subnet_name: hyperdlm-primary-subnet
+        subnet_region: us-central1
+        subnet_ip: 10.0.0.0/24   # the module's default primary range
+        subnet_private_access: "true"
+        description: primary subnetwork in hyperdlm-net
+      - subnet_name: hyperdlm-use5-subnet   # the a100_80g_x8_use5 nodeset of ml_slurm_hyperdlm.yaml
+        subnet_region: us-east5
+        subnet_ip: 10.0.1.0/24
+        subnet_private_access: "true"
+        description: us-east5 subnetwork in hyperdlm-net
 
   # Private Service Access (PSA) requires the compute.networkAdmin role which is
   # included in the Owner role, but not Editor.
