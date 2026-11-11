@@ -370,13 +370,7 @@ deployment_groups:
     settings:
       partition_name: cpu
 
-  - id: slurm_login
-    source: community/modules/scheduler/schedmd-slurm-gcp-v6-login
-    use: [network]
-    settings:
-      enable_login_public_ips: true
-      instance_image: $(vars.new_image)
-
+  # no separate login VM: the controller (mlslurmhyp-controller) is also the login node; ssh to it and submit there
   - id: slurm_controller
     source: community/modules/scheduler/schedmd-slurm-gcp-v6-controller
     use:
@@ -391,8 +385,7 @@ deployment_groups:
     - l4_24g_x1_partition
     - cpu_partition
     - homefs
-    - slurm_login
     settings:
       enable_controller_public_ips: true
       instance_image: $(vars.new_image)
-      login_startup_script: $(examples.startup_script)
+      controller_startup_script: $(examples.startup_script)   # the torch_test files, formerly on the login VM
