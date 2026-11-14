@@ -18,7 +18,7 @@ In the meantime, I wonder if tuning the number of component of product manifold,
 
 Use WandB API key in .wandb.env to upload the metric to WandB, project name: hbfm_elbo_tinystories_256 . Enable the wandb for this experiment
 
-Conduct experiments on desa partition and GCP (in project hyper-dlm with sc3379@cornell.edu account), use desa first, since GCP is costly. Don't use ch2263 for this experiment, use GCP instead. Copy the results from GCP to outputs/hbfm_elbo_tinystories_256 periodically.
+Conduct experiments on desa partition and GCP (in project hyper-dlm with sc3379@cornell.edu account), use desa first, since GCP is costly. Don't use ch2263 for this experiment, use GCP instead. Copy the results from GCP to outputs/hbfm_elbo_tinystories_256 periodically. The A100 on GCP is hard to get, you might queue the job in advance to avoid long waiting on GPU claiming
 
 ## Common Hyperparameters
 
@@ -70,7 +70,10 @@ final NELBO tables, and the ub mean/variance study. Design and early-stopping ru
 
 ### GOAL 2
 
-Not ready
+`RESULTS.md` (GOAL 2 section): **not reached**. Best validation NELBO **1.6513** at 30k ((H³)⁸, ub 1.2, rate 1.5, Muon;
+tied by Muon at (H³)⁴, 1.6514), 4.4% above MDLM's 1.5821. The section has the recipe, the answers on M / forward_type /
+random feature (expectation vs variance), the stage and 30k tables, and why the gap stays. Design and early-stopping
+rule: `EXPERIMENT.md`. Jobs: `status.md`.
 
 ---
 
