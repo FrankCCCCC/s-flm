@@ -259,6 +259,39 @@ deployment_groups:
     settings:
       partition_name: a100-40g-x8-spot
 
+  # 2x / 4x A100 40GB (2026-11-11): when a2-highgpu-8g is stocked out, smaller multi-GPU hosts may still be free
+  - id: a100_40g_x2_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 8   # NVIDIA_A100_GPUS 32 / 2 would allow 16; 8 (shared with the other a100_40g nodesets)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-2g
+      enable_placement: false
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x2_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x2_nodeset]
+    settings:
+      partition_name: a100-40g-x2
+
+  - id: a100_40g_x4_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 4   # NVIDIA_A100_GPUS 32 / 4 would allow 8; 4 (shared with the other a100_40g nodesets)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-4g
+      enable_placement: false
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x4_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x4_nodeset]
+    settings:
+      partition_name: a100-40g-x4
+
   # 1x A100 80GB: memory-heavy single-GPU work (horosphere readout, NELBO training)
   - id: a100_80g_x1_nodeset
     source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
@@ -378,6 +411,8 @@ deployment_groups:
     - a100_40g_x1_partition
     - a100_40g_x8_partition
     - a100_40g_x8_spot_partition
+    - a100_40g_x2_partition
+    - a100_40g_x4_partition
     - a100_80g_x1_partition
     - a100_80g_x8_partition
     - a100_80g_x8_use5_partition

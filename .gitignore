@@ -197,3 +197,4 @@ outputs_old/
 deployment/gcp/hyperdlm-storage-hdd/
 deployment/gcp/hyperdlm-storage-ssd/
 deployment/gcp/ml-slurm-hyperdlm/
+deployment/gcp_vm/loo-a100x4
