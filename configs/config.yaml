@@ -68,6 +68,7 @@ eval:
   results_json_path: null
 
 optim:
+  name: adamw
   weight_decay: 0
   lr: 3e-4
   beta1: 0.9
