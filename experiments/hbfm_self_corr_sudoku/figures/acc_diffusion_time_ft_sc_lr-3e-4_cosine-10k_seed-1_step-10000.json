@@ -1,0 +1,15 @@
+{
+ "cell": "/share/desa/nfs02/sc3379/sfm_home/outputs/hbfm_self_corr_sudoku/arm-sc_lr-3e-4_sched-cosine_seed-1_steps-10000",
+ "ckpt": "53-10000.ckpt",
+ "boards": 2000,
+ "steps": 180,
+ "seed": 3,
+ "samplers": [
+  {
+   "spec": "none",
+   "label": "no clock (shared heat time)",
+   "decoded_empty_acc": 0.9237745098039216,
+   "decoded_board_acc": 0.7695
+  }
+ ]
+}
