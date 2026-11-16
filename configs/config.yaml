@@ -50,6 +50,11 @@ training:
   change_of_variables: False
   loss_precision: 'bf16'  # bf16, float32, float64
   finetune_path: ''
+  self_correction: False  # HBFM: noise toward the model's prediction f_theta(z_0), still CE against the data (trainer_base._loss)
+  self_correction_target: argmax  # argmax: the bridge runs toward the predicted word / softmax: toward the softmax-weighted sum over normalized word embeddings / random: toward random wrong digits on Sudoku's blank cells
+  self_correction_wrong_rate: 0.15  # random: probability a blank cell gets a wrong digit; 0.15 of the 51 blanks is the 7.4-9.1 wrong cells per board the pre-trained model makes on validation boards
+  self_correction_gamma: 1.0  # gamma: share of each micro-batch's sequences on the self-correction bridge (drawn at random, the rest stay on the data bridge), so the loss is (1 - gamma) CE_data + gamma CE_self-correction
+  self_correction_ramp: [0, 0]  # [start, end] training steps: gamma_t rises from 0 to self_correction_gamma along a half cosine between them (0 before start); [0, 0] = gamma from step 0
   # Used by D3LM only:
   sampling_eps_min: 1e-3
   sampling_eps_max: 1.0

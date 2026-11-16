@@ -11,7 +11,7 @@ import torch
 
 import algo
 import samplers
-import trainer_base
+from trainer import trainer_base
 from conftest import REPO_ROOT  # noqa: F401  (ensures repo root on sys.path)
 
 torch.manual_seed(0)

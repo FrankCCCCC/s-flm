@@ -25,7 +25,7 @@ import pytest
 import torch
 
 from conftest import REPO_ROOT  # noqa: F401  (repo root on sys.path)
-import trainer_base
+from trainer import trainer_base
 from test_hbfm import DEVICE, _NoMetrics, _build_model, _tokens, needs_gpu
 from test_hbfm_ada_curv import _fix_curvature
 

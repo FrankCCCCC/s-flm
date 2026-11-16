@@ -71,7 +71,7 @@ class _NoMetrics:
 def _build_model(monkeypatch, overrides=()):
   import algo
   import dataloader
-  import trainer_base
+  from trainer import trainer_base
   monkeypatch.setattr(trainer_base.metrics, 'Metrics', _NoMetrics)
   cfg = _compose(overrides)
   torch.manual_seed(0)

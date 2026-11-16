@@ -1,4 +1,5 @@
 import itertools
+import math
 
 from dataclass_patch import dataclass
 
@@ -29,6 +30,8 @@ class TrainingContext:
   kv_cache: bool = False
   z_sc: torch.Tensor | None = None  # [B, L, d] self-cond embeds, None -> zeros
   alpha_t: torch.Tensor | None = None  # [B, 1] signal level of the noised batch
+  bridge_target: torch.Tensor | None = None  # what the noising bridge runs toward (self-correction): [B, L] words or [B, L, d] directions, None -> the data
+  self_correction_rows: torch.Tensor | None = None  # [B] bool: the sequences whose bridge_target is not their data
 
 
 @dataclass
@@ -67,6 +70,7 @@ class TrainerBase(L.LightningModule):
       self.vocab_size = vocab_size
     self.sampler = samplers.get_sampler(self.config)
     self.antithetic_sampling = self.config.training.antithetic_sampling
+    self.self_correction_training = self.config.training.self_correction
     self.parameterization = self.config.algo.parameterization
     if self.config.model.type == 'dit':
       self.backbone = models.dit.DIT(
@@ -144,6 +148,67 @@ class TrainerBase(L.LightningModule):
           current_accumulation_step=None, train_mode=False,
           valid_tokens=None):
     raise NotImplementedError
+
+  def predict_from_origin(self, x0, valid_tokens, directions=None):
+    raise NotImplementedError
+
+  def word_directions(self):
+    raise NotImplementedError
+
+  def self_correction_gamma(self):
+    """gamma_t: the share of the sequences on the self-correction bridge at
+    this training step (`training.self_correction_gamma` / `_ramp`)."""
+    gamma = self.config.training.self_correction_gamma
+    start, end = self.config.training.self_correction_ramp
+    if self.global_step >= end:
+      return gamma
+    if self.global_step < start:
+      return 0.0
+    return gamma * (1 - math.cos(math.pi * (self.global_step - start) / (end - start))) / 2
+
+  def _self_correction_target(self, x0, valid_tokens):
+    """What the noising bridge runs toward in self-correction training: the
+    self-correction target on round(gamma_t B) sequences drawn at random, the
+    data on the others. Returns (target or None = all on the data bridge,
+    [B] bool mask of the self-correction sequences)."""
+    n = round(self.self_correction_gamma() * len(x0))
+    rows = torch.zeros(len(x0), dtype=torch.bool, device=x0.device)
+    if n == 0:
+      return None, rows
+    if n == len(x0):
+      rows[:] = True  # no draw: gamma = 1 runs as before the mixing
+    else:
+      rows[torch.randperm(len(x0), device=x0.device)[:n]] = True
+    mode = self.config.training.self_correction_target
+    if mode == 'random':
+      target = self.random_wrong_target(x0[rows])
+    elif mode == 'softmax':
+      target = self.predict_from_origin(x0[rows], valid_tokens[rows], self.word_directions())
+    elif mode == 'argmax':
+      target = self.predict_from_origin(x0[rows], valid_tokens[rows])
+    else:
+      raise NotImplementedError(
+        f'training.self_correction_target={mode!r}: expected random, softmax or argmax')
+    if n == len(x0):
+      return target, rows
+    # The data rows of a direction target take their word's embedding row,
+    # which the bridge normalizes into the same bridge as the word itself.
+    full = (self.word_embedding[x0].to(target.dtype) if target.is_floating_point()
+            else x0.clone())
+    full[rows] = target
+    return full, rows
+
+  def random_wrong_target(self, x0):
+    """Sudoku: each blank cell of the prompt takes a uniformly random wrong
+    digit with probability `training.self_correction_wrong_rate`; the clues and
+    the row separators keep their words."""
+    tok = self.tokenizer
+    blank = torch.zeros_like(x0, dtype=torch.bool)
+    blank[:, tok.prompt_len:] = x0[:, 1:1 + tok.seq_len] == tok.empty_token_id
+    wrong = blank & (torch.rand(x0.shape, device=x0.device)
+                     < self.config.training.self_correction_wrong_rate)
+    shift = torch.randint(1, tok.grid_size, x0.shape, device=x0.device)
+    return torch.where(wrong, (x0 - 1 + shift) % tok.grid_size + 1, x0)
 
   @property
   def ctx_cached_len(self) -> int:
@@ -459,6 +524,11 @@ class TrainerBase(L.LightningModule):
        x0, valid_tokens)
     if context is None:
       context = TrainingContext()
+    if train_mode and self.self_correction_training:
+      context.bridge_target, context.self_correction_rows = self._self_correction_target(
+        input_tokens, valid_tokens)
+      self.log('trainer/self_correction_gamma', context.self_correction_rows.float().mean(),
+               on_step=True, on_epoch=False)
     loss, t = self.nll(input_tokens, output_tokens,
                         context,
                         current_accumulation_step, train_mode,

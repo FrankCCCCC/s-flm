@@ -3,8 +3,8 @@ import collections
 from dataclass_patch import dataclass
 
 import samplers
-import trainer_base
-from trainer_base import FLMTrainingContext, CANDITrainingContext
+from trainer import trainer_base
+from trainer.trainer_base import FLMTrainingContext, CANDITrainingContext
 import torch.nn.functional as F
 import utils
 import flm_utils
@@ -1122,8 +1122,41 @@ class HyperbolicBoundaryFM(trainer_base.Diffusion, HyperbolicModelBase):
     return GeoUtils.hyperbolic_polar_to_poincare_cartesian_prod(
       rhos, thetas, self.prod_factor_dim, self.prod_factor_gaussian_curvature)
 
+  def _origin_state(self, x0, valid_tokens):
+    """The t = 0 state: every bridge at the origin, the prompt pinned clean."""
+    prompt = (torch.zeros_like(x0) if valid_tokens is None
+              else valid_tokens == 0)
+    return self._clean_state(x0) * prompt.unsqueeze(-1)
+
+  def word_directions(self):
+    """[V, sum(d_m)] the words' normalized embeddings, per factor."""
+    return torch.cat([
+      GeoUtils._polar_direction(e) for e in
+      self.word_embedding.detach().to(torch.float64).split(
+        self.prod_factor_dim, dim=-1)], dim=-1)
+
+  def predict_from_origin(self, x0, valid_tokens, directions=None):
+    """Self-correction: what the bridge runs toward, x = f_theta(z_0) from the
+    posterior at the t = 0 state the sampler starts from (no gradient, no
+    dropout). With `directions` (`word_directions`) the softmax-weighted sum
+    of them, [B, L, sum(d_m)]; else the argmax word, [B, L], the prompt keeping
+    its own."""
+    training = self.backbone.training
+    self.backbone.eval()
+    with torch.no_grad():
+      log_p = self.forward(xt=self._origin_state(x0, valid_tokens),
+                           sigma=torch.zeros(x0.shape[0], device=x0.device))
+    self.backbone.train(training)
+    # The no-grad pass cached detached autocast copies of the weights; the loss
+    # forward that follows would reuse them and train nothing (see
+    # HyperbolicDiT.curvature).
+    torch.clear_autocast_cache()
+    if directions is not None:
+      return log_p.exp().to(directions.dtype) @ directions
+    return torch.where(valid_tokens.bool(), log_p.argmax(-1), x0)
+
   def q_xt(self, x, alpha_t, use_pure_noise, valid_tokens=None,
-           curvature=None):
+           curvature=None, target=None):
     """Bridge state at the heat time of `alpha_t` ([B, 1], one per sequence)
     and its importance weight: `(xt, weight)` with `xt` the per-factor
     Poincaré-ball points concatenated, [B, L, sum(d_m)] float64 (the
@@ -1132,7 +1165,9 @@ class HyperbolicBoundaryFM(trainer_base.Diffusion, HyperbolicModelBase):
     at the clean end of the bridge. With `curvature` ([B, L],
     `curvature_scale`) position i is drawn at its own heat time
     curvature_i * t and the weight is [B, L], weight * curvature_i: the
-    importance weight of that clock.
+    importance weight of that clock. `target` is what the unpinned positions run
+    toward instead of their words `x`: other words ([B, L] ids) or boundary
+    directions ([B, L, sum(d_m)]).
     """
     if use_pure_noise:
       raise NotImplementedError('HyperbolicBoundaryFM does not support pure-noise training.')
@@ -1143,16 +1178,21 @@ class HyperbolicBoundaryFM(trainer_base.Diffusion, HyperbolicModelBase):
       exp_rate=self.config.algo.time_exp_rate,
       range_upper_bound=self.config.algo.time_range_upper_bound
     )
-    targets = x
+    targets = x if target is None else target
+    words = self.word_embedding
+    if targets.is_floating_point():
+      # Directions, not words: one table row per position.
+      words = targets.reshape(-1, targets.shape[-1])
+      targets = torch.arange(len(words), device=x.device).reshape(x.shape)
     if curvature is not None:
       # One heat time per position: [B * L] times of one-token sequences.
       infinite_timestep = infinite_timestep * curvature
       weight = weight * curvature
-      targets = x.reshape(-1, 1)
+      targets = targets.reshape(-1, 1)
     xt = HyperbolicHeatKernel.poincare_bridge_prod(
       ts=infinite_timestep.reshape(-1).clamp_max(self.max_heat_time),
       targets=targets,
-      word_embedding=self.word_embedding,
+      word_embedding=words,
       output_coord=Coordinate.CARTESIAN,
       prod_factor_dim=self.prod_factor_dim,
       prod_factor_gaussian_curvature=self.prod_factor_gaussian_curvature,
@@ -1259,14 +1299,11 @@ class HyperbolicBoundaryFM(trainer_base.Diffusion, HyperbolicModelBase):
 
     curvature = None
     if self.curvature_bound > 1:
-      # The t = 0 state: every bridge at the origin, the prompt pinned clean.
-      prompt = (torch.zeros_like(x0) if valid_tokens is None
-                else valid_tokens == 0)
-      curvature = self.curvature_scale(
-        self._clean_state(x0) * prompt.unsqueeze(-1))
+      curvature = self.curvature_scale(self._origin_state(x0, valid_tokens))
+    bridge_target = getattr(context, 'bridge_target', None)
     xt, weight = self.q_xt(
       x0, alpha_t, use_pure_noise=use_pure_noise,
-      valid_tokens=valid_tokens, curvature=curvature)
+      valid_tokens=valid_tokens, curvature=curvature, target=bridge_target)
     # Consider t \sim U([0, 1]), p(t) = U([0, 1]), with parametrized time u = - \log t / exp_rate
     # according to change of variable, p(u) = p(t) * |dt/du| = 1 * exp_rate * exp(-exp_rate * u) = exp_rate * t.
     # Furthermore, consider p(t) is not uniform, then, p(u) = p(t) * |dt/du| = p(t) * exp_rate * exp(-exp_rate * u) = p(t) * exp_rate * t.
@@ -1297,6 +1334,12 @@ class HyperbolicBoundaryFM(trainer_base.Diffusion, HyperbolicModelBase):
       seq_loss = ((loss * valid).sum(-1, keepdim=True)
                   / valid.sum(-1, keepdim=True).clamp(min=1)).detach()
       scale = 2 / self.config.model.hidden_size ** 0.5
+      # Off the data bridge the curvature does move the mean of the loss, so
+      # this premise fails: the curvature trains on the data-bridge sequences
+      # only (all-self-correction fine-tuning keeps the pre-trained clock).
+      if bridge_target is not None:
+        rows = context.self_correction_rows   # None: every sequence is off the data bridge
+        scale = 0.0 if rows is None else scale * ~rows.unsqueeze(-1)
       curvature.register_hook(lambda grad: scale * seq_loss * grad)
     return loss, t
 

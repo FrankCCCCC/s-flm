@@ -128,7 +128,7 @@ class _LangFlowStub:
 
   def __getattr__(self, name):
     import algo
-    import trainer_base
+    from trainer import trainer_base
     for cls in (algo.LangFlow, trainer_base.Diffusion,
                 trainer_base.TrainerBase):
       attr = cls.__dict__.get(name)

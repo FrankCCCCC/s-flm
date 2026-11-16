@@ -222,7 +222,7 @@ def test_trainer_base_dispatches_hyperbolic_dit_branch():
   is referenced by name in `trainer_base`'s source. (After implementation the
   branch in `trainer_base.py:69-85` constructs it.)
   """
-  import trainer_base
+  from trainer import trainer_base
   import models
   assert hasattr(models, 'hyperbolic_dit')
   assert hasattr(models.hyperbolic_dit, 'HyperbolicDiT')

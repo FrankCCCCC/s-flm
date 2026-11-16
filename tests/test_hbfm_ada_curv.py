@@ -32,7 +32,7 @@ import torch
 from scipy import stats
 
 import samplers
-import trainer_base
+from trainer import trainer_base
 from numeric.geo_bridge import Coordinate, GeoUtils, HyperbolicHeatKernel
 from test_hbfm import DEVICE, _alpha_at_heat_time, _build_model, _tokens, needs_gpu
 from test_hbfm_sampler import _OracleModel, _unit

@@ -277,7 +277,7 @@ def _build_model(monkeypatch, overrides=()):
   import algo
   import dataloader
   import main  # noqa: F401
-  import trainer_base
+  from trainer import trainer_base
   monkeypatch.setattr(trainer_base.metrics, 'Metrics', _NoMetrics)
   with hydra.initialize(config_path='../configs', version_base=None):
     cfg = hydra.compose(config_name='config', overrides=BASE_OVERRIDES + list(overrides))

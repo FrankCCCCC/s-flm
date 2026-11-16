@@ -23,6 +23,13 @@ HYLA_SCALE="${HYLA_SCALE:-1.0}"        # std of the HyLa eigenvalue draw (the pa
 HYLA_RADIUS_CAP="${HYLA_RADIUS_CAP:-null}"   # HyLa map evaluated at min(s, cap) of the dimensionless radial; null = no cap
 HYLA_CONCAT_STATE="${HYLA_CONCAT_STATE:-false}"   # true: coordinates + HyLa features / false: HyLa features replace the coordinates
 LR="${LR:-3e-4}"
+LR_SCHED="${LR_SCHED:-constant}"        # constant: flat after the warmup / cosine: the same warmup, then cosine decay to 1e-6 at MAX_STEPS
+LR_WARMUP="${LR_WARMUP:-2500}"          # linear warmup steps
+FINETUNE_PATH="${FINETUNE_PATH:-}"      # fine-tune from this checkpoint's EMA weights (fresh optimizer, step 0); empty = from scratch
+SELF_CORRECTION="${SELF_CORRECTION:-False}"   # True: noise toward the model's prediction f_theta(z_0), still CE against the data (training.self_correction)
+SELF_CORRECTION_TARGET="${SELF_CORRECTION_TARGET:-argmax}"   # argmax: toward the predicted word / softmax: toward the softmax-weighted sum over normalized word embeddings
+SELF_CORRECTION_GAMMA="${SELF_CORRECTION_GAMMA:-1.0}"   # share of the sequences on the self-correction bridge, the rest on the data bridge (training.self_correction_gamma)
+SELF_CORRECTION_RAMP="${SELF_CORRECTION_RAMP:-[0,0]}"   # [start,end] steps of the half-cosine rise of that share from 0 (training.self_correction_ramp)
 SEED="${SEED:-1}"
 UNIT_PROPOSAL_RATE="${UNIT_PROPOSAL_RATE:-20}"    # exp rate in unit-model time
 READOUT_PRECISION="${READOUT_PRECISION:-float32}" # float64 / float32 (u stays < 3 here)
@@ -41,6 +48,12 @@ DEVICES="${DEVICES:-1}"
 PROPOSAL_RATE="${PROPOSAL_RATE:-$(python -c "print(${UNIT_PROPOSAL_RATE} * abs(${GAUSS_CURV}))")}"  # physical algo.time_exp_rate
 T_MAX="${T_MAX:-$(python -c "print(${UNIT_T_MAX} / abs(${GAUSS_CURV}))")}"   # physical sampler.t_max
 
+case "${LR_SCHED}" in
+  constant) SCHED_ARGS=(lr_scheduler.num_warmup_steps=${LR_WARMUP}) ;;
+  cosine) SCHED_ARGS=(lr_scheduler=cosine_decay_warmup lr_scheduler.warmup_t=${LR_WARMUP} lr_scheduler.t_initial=$((MAX_STEPS - LR_WARMUP))) ;;
+  *) echo "LR_SCHED must be constant or cosine, got ${LR_SCHED}" >&2; exit 1 ;;
+esac
+
 cd "${REPO_ROOT}"
 
 python -u -m main \
@@ -55,6 +68,12 @@ python -u -m main \
     model.hyla_radius_cap=${HYLA_RADIUS_CAP} \
     model.hyla_concat_state=${HYLA_CONCAT_STATE} \
     optim.lr="${LR}" \
+    "${SCHED_ARGS[@]}" \
+    training.finetune_path="${FINETUNE_PATH}" \
+    training.self_correction="${SELF_CORRECTION}" \
+    training.self_correction_target="${SELF_CORRECTION_TARGET}" \
+    training.self_correction_gamma="${SELF_CORRECTION_GAMMA}" \
+    training.self_correction_ramp="${SELF_CORRECTION_RAMP}" \
     seed="${SEED}" \
     algo=hbfm \
     algo.prod_factor_dim="${PROD_FACTOR_DIM}" \

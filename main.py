@@ -302,6 +302,11 @@ def _train(diffusion_model, config, logger, tokenizer):
       config.training.finetune_path,
       tokenizer=tokenizer,
       config=config)
+    # A new run from the weights the checkpoint was evaluated with (its EMA),
+    # not a continuation of its data order.
+    if model.ema:
+      model.ema.copy_to(model._get_parameters())
+    model.fast_forward_epochs = model.fast_forward_batches = None
   else:
     model = diffusion_model(config, 
                             tokenizer=valid_ds.tokenizer)
