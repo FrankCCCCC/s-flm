@@ -1,0 +1,15 @@
+{
+ "cell": "/share/desa/nfs02/sc3379/workspace/research/s-flm/outputs/hbfm_rlf_ada_curv/cb-4_mode-exp_rate-3_k-0.5_ub-na_tm-6_fwd-horo_lr-3e-4_seed-1",
+ "ckpt": "last.ckpt",
+ "boards": 2000,
+ "steps": 180,
+ "seed": 3,
+ "samplers": [
+  {
+   "spec": "none",
+   "label": "no clock (shared heat time)",
+   "decoded_empty_acc": 0.8938333333333334,
+   "decoded_board_acc": 0.6575
+  }
+ ]
+}

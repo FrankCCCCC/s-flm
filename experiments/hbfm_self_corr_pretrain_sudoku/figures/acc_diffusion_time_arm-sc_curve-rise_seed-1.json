@@ -1,0 +1,15 @@
+{
+ "cell": "/share/desa/nfs02/sc3379/sfm_home/outputs/hbfm_self_corr_pretrain_sudoku/arm-sc_curve-rise_seed-1",
+ "ckpt": "106-20000.ckpt",
+ "boards": 2000,
+ "steps": 180,
+ "seed": 3,
+ "samplers": [
+  {
+   "spec": "none",
+   "label": "no clock (shared heat time)",
+   "decoded_empty_acc": 0.9188921568627451,
+   "decoded_board_acc": 0.73
+  }
+ ]
+}
