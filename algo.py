@@ -169,6 +169,11 @@ class DUO_BASE(trainer_base.UniformState):
     del xt, sigma, context
     return model_output.log_softmax(dim=-1)
 
+  def _soft_target(self, p):
+    """A word drawn from p, [B, L]: the bridge toward it is, in distribution,
+    the soft bridge Cat(alpha_t p + (1 - alpha_t) / V)."""
+    return samplers.sample_categorical(p)
+
   def nll_per_token(self, log_x_theta, xt, x0, alpha_t,
                     dalpha_t, low_var=False, context=None,
                     train_mode=False):
@@ -270,7 +275,22 @@ class SFM(SelfConditioning, trainer_base.Diffusion):
     e_noisy = torch.randn_like(e_clean)
     return utils.sphere_normalize(e_noisy)
 
-  def q_xt(self, x, alpha_t, use_pure_noise, valid_tokens=None):
+  @property
+  def word_embedding(self):
+    return self.backbone.sphere_embed.weight
+
+  def word_directions(self):
+    """[V, d] the words' points on the sphere, no gradient."""
+    return self._sc_embed_table().detach()
+
+  def _embed_target(self, target):
+    """A self-correction target on the sphere: words ([B, L] ids) or raw
+    embeddings ([B, L, d]), normalized like a word's."""
+    if target.is_floating_point():
+      return utils.sphere_normalize(target)
+    return self.backbone.get_sphere_embeddings(target)
+
+  def q_xt(self, x, alpha_t, use_pure_noise, valid_tokens=None, target=None):
     e_clean = self.backbone.get_sphere_embeddings(x)  # [B, L, d]
     e_noisy = self._sample_prior(e_clean)
 
@@ -278,7 +298,8 @@ class SFM(SelfConditioning, trainer_base.Diffusion):
       x_t = e_noisy
     else:
       slerp_t = alpha_t if self.invert_time_convention else 1 - alpha_t
-      x_t = self._slerp(e_clean, e_noisy, slerp_t)
+      x_t = self._slerp(e_clean if target is None else self._embed_target(target),
+                        e_noisy, slerp_t)
 
     if valid_tokens is not None:
       x_t = torch.where(valid_tokens.bool().unsqueeze(-1),
@@ -335,7 +356,7 @@ class SFM(SelfConditioning, trainer_base.Diffusion):
 
     xt = self.q_xt(
       x0, alpha_t, use_pure_noise=use_pure_noise,
-      valid_tokens=valid_tokens)
+      valid_tokens=valid_tokens, target=context.bridge_target)
 
     sigma = self._sigma_from_alphat(alpha_t)
     self._self_cond_pass(xt, sigma, context, train_mode)
@@ -442,7 +463,22 @@ class EFLM(SelfConditioning, trainer_base.Diffusion):
     e_noisy = torch.randn_like(e_clean)
     return e_noisy
 
-  def q_xt(self, x, alpha_t, use_pure_noise, valid_tokens=None):
+  @property
+  def word_embedding(self):
+    return self.backbone.sphere_embed.weight
+
+  def word_directions(self):
+    """[V, d] the words' radius-rescaled embeddings, no gradient."""
+    return self._sc_embed_table().detach()
+
+  def _embed_target(self, target):
+    """A self-correction target in embedding space: words ([B, L] ids) or raw
+    embeddings ([B, L, d]), radius-rescaled like a word's."""
+    if target.is_floating_point():
+      return self.backbone.rescale_radius(target, self.rho_min, self.rho_max)
+    return self.backbone.get_rescaled_embeddings(target, self.rho_min, self.rho_max)
+
+  def q_xt(self, x, alpha_t, use_pure_noise, valid_tokens=None, target=None):
     e_clean = self.backbone.get_rescaled_embeddings(
       x, self.rho_min, self.rho_max)  # [B, L, d] Euclidean, norms rescaled
     e_noisy = self._sample_prior(e_clean)
@@ -451,7 +487,8 @@ class EFLM(SelfConditioning, trainer_base.Diffusion):
       x_t = e_noisy
     else:
       slerp_t = alpha_t if self.invert_time_convention else 1 - alpha_t
-      x_t = self._lerp(e_clean, e_noisy, slerp_t)
+      x_t = self._lerp(e_clean if target is None else self._embed_target(target),
+                       e_noisy, slerp_t)
 
     if valid_tokens is not None:
       x_t = torch.where(valid_tokens.bool().unsqueeze(-1),
@@ -577,7 +614,7 @@ class EFLM(SelfConditioning, trainer_base.Diffusion):
 
     xt = self.q_xt(
       x0, alpha_t, use_pure_noise=use_pure_noise,
-      valid_tokens=valid_tokens)
+      valid_tokens=valid_tokens, target=context.bridge_target)
 
     sigma = self._sigma_from_alphat(alpha_t)
     self._self_cond_pass(xt, sigma, context, train_mode)
@@ -1136,25 +1173,10 @@ class HyperbolicBoundaryFM(trainer_base.Diffusion, HyperbolicModelBase):
       self.word_embedding.detach().to(torch.float64).split(
         self.prod_factor_dim, dim=-1)], dim=-1)
 
-  def predict_from_origin(self, x0, valid_tokens, directions=None):
-    """Self-correction: what the bridge runs toward, x = f_theta(z_0) from the
-    posterior at the t = 0 state the sampler starts from (no gradient, no
-    dropout). With `directions` (`word_directions`) the softmax-weighted sum
-    of them, [B, L, sum(d_m)]; else the argmax word, [B, L], the prompt keeping
-    its own."""
-    training = self.backbone.training
-    self.backbone.eval()
-    with torch.no_grad():
-      log_p = self.forward(xt=self._origin_state(x0, valid_tokens),
-                           sigma=torch.zeros(x0.shape[0], device=x0.device))
-    self.backbone.train(training)
-    # The no-grad pass cached detached autocast copies of the weights; the loss
-    # forward that follows would reuse them and train nothing (see
-    # HyperbolicDiT.curvature).
-    torch.clear_autocast_cache()
-    if directions is not None:
-      return log_p.exp().to(directions.dtype) @ directions
-    return torch.where(valid_tokens.bool(), log_p.argmax(-1), x0)
+  def _sampler_start(self, x0, valid_tokens):
+    """The t = 0 state the sampler starts from (`_origin_state`)."""
+    return dict(xt=self._origin_state(x0, valid_tokens),
+                sigma=torch.zeros(x0.shape[0], device=x0.device))
 
   def q_xt(self, x, alpha_t, use_pure_noise, valid_tokens=None,
            curvature=None, target=None):

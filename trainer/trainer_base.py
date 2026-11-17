@@ -149,11 +149,37 @@ class TrainerBase(L.LightningModule):
           valid_tokens=None):
     raise NotImplementedError
 
-  def predict_from_origin(self, x0, valid_tokens, directions=None):
+  def _sampler_start(self, x0, valid_tokens):
+    """forward()'s inputs at the state the sampler starts from, the prompt
+    pinned clean."""
     raise NotImplementedError
 
   def word_directions(self):
     raise NotImplementedError
+
+  def _soft_target(self, p):
+    """The softmax target of the posterior p ([B, L, V]): the p-weighted sum
+    of `word_directions`, [B, L, d]."""
+    directions = self.word_directions()
+    return p.to(directions.dtype) @ directions
+
+  def predict_from_origin(self, x0, valid_tokens, soft=False):
+    """Self-correction: what the bridge runs toward, x = f_theta(z_0) from the
+    posterior at the state the sampler starts from (`_sampler_start`; no
+    gradient, no dropout). soft: its `_soft_target`; else the argmax word,
+    [B, L], the prompt keeping its own."""
+    training = self.backbone.training
+    self.backbone.eval()
+    with torch.no_grad():
+      log_p = self.forward(**self._sampler_start(x0, valid_tokens))
+    self.backbone.train(training)
+    # The no-grad pass cached detached autocast copies of the weights; the loss
+    # forward that follows would reuse them and train nothing (see
+    # HyperbolicDiT.curvature).
+    torch.clear_autocast_cache()
+    if soft:
+      return self._soft_target(log_p.exp())
+    return torch.where(valid_tokens.bool(), log_p.argmax(-1), x0)
 
   def self_correction_gamma(self):
     """gamma_t: the share of the sequences on the self-correction bridge at
@@ -181,9 +207,9 @@ class TrainerBase(L.LightningModule):
       rows[torch.randperm(len(x0), device=x0.device)[:n]] = True
     mode = self.config.training.self_correction_target
     if mode == 'random':
-      target = self.random_wrong_target(x0[rows])
+      target = self.random_wrong_target(x0[rows], valid_tokens[rows])
     elif mode == 'softmax':
-      target = self.predict_from_origin(x0[rows], valid_tokens[rows], self.word_directions())
+      target = self.predict_from_origin(x0[rows], valid_tokens[rows], soft=True)
     elif mode == 'argmax':
       target = self.predict_from_origin(x0[rows], valid_tokens[rows])
     else:
@@ -192,23 +218,29 @@ class TrainerBase(L.LightningModule):
     if n == len(x0):
       return target, rows
     # The data rows of a direction target take their word's embedding row,
-    # which the bridge normalizes into the same bridge as the word itself.
+    # which the bridge maps into the same bridge as the word itself.
     full = (self.word_embedding[x0].to(target.dtype) if target.is_floating_point()
             else x0.clone())
     full[rows] = target
     return full, rows
 
-  def random_wrong_target(self, x0):
-    """Sudoku: each blank cell of the prompt takes a uniformly random wrong
-    digit with probability `training.self_correction_wrong_rate`; the clues and
-    the row separators keep their words."""
+  def random_wrong_target(self, x0, valid_tokens):
+    """Each answer position takes a uniformly random wrong word with
+    probability `training.self_correction_wrong_rate`. Sudoku: the blank cells
+    of the prompt take a wrong digit, the clues and the row separators keep
+    their words; other data: the positions of `valid_tokens` take a wrong
+    word of the vocabulary."""
     tok = self.tokenizer
-    blank = torch.zeros_like(x0, dtype=torch.bool)
-    blank[:, tok.prompt_len:] = x0[:, 1:1 + tok.seq_len] == tok.empty_token_id
-    wrong = blank & (torch.rand(x0.shape, device=x0.device)
-                     < self.config.training.self_correction_wrong_rate)
-    shift = torch.randint(1, tok.grid_size, x0.shape, device=x0.device)
-    return torch.where(wrong, (x0 - 1 + shift) % tok.grid_size + 1, x0)
+    if isinstance(tok, dataloader.SudokuTokenizer):
+      answer = torch.zeros_like(x0, dtype=torch.bool)
+      answer[:, tok.prompt_len:] = x0[:, 1:1 + tok.seq_len] == tok.empty_token_id
+      num_words, first = tok.grid_size, 1   # the digits 1..9
+    else:
+      answer, num_words, first = valid_tokens.bool(), self.vocab_size, 0
+    wrong = answer & (torch.rand(x0.shape, device=x0.device)
+                      < self.config.training.self_correction_wrong_rate)
+    shift = torch.randint(1, num_words, x0.shape, device=x0.device)
+    return torch.where(wrong, (x0 - first + shift) % num_words + first, x0)
 
   @property
   def ctx_cached_len(self) -> int:
@@ -625,6 +657,19 @@ class Diffusion(TrainerBase):
     del train_mode, context
     return False
 
+  def _sampler_start(self, x0, valid_tokens):
+    """Pure noise at the noisiest trained time (t = 1, or sampling_eps when
+    alpha_t = 1 is the noisy end), the prompt pinned: where the sampler
+    starts."""
+    invert = getattr(self, 'invert_time_convention', False)
+    t = torch.full((len(x0),), self.sampling_eps if invert else 1.0,
+                   device=x0.device)
+    _, alpha_t = self.noise(t)
+    alpha_t = alpha_t.unsqueeze(-1)
+    xt = self.q_xt(x0, alpha_t, use_pure_noise=True, valid_tokens=valid_tokens)
+    return dict(xt=xt, sigma=self._sigma_from_alphat(alpha_t),
+                context=TrainingContext(alpha_t=alpha_t))
+
   def nll(self, x0, output_tokens, context,
           current_accumulation_step=None, train_mode=False,
           valid_tokens=None):
@@ -645,7 +690,7 @@ class Diffusion(TrainerBase):
     sigma = self._sigma_from_alphat(alpha_t)
 
     xt = self.q_xt(x0, alpha_t, use_pure_noise=use_pure_noise,
-                   valid_tokens=valid_tokens)
+                   valid_tokens=valid_tokens, target=context.bridge_target)
     log_x_theta = self.forward(
       x0=x0, xt=xt, sigma=sigma, context=context)
     utils.print_nans(log_x_theta, 'model_output')
@@ -729,7 +774,7 @@ class UniformState(Diffusion):
       assert self.T == 0
 
   def q_xt(self, x, alpha_t, use_pure_noise,
-           valid_tokens=None):
+           valid_tokens=None, target=None):
     """Computes the noisy sample xt.
 
     Args:
@@ -741,6 +786,8 @@ class UniformState(Diffusion):
           (batch_size, diffusion_model_input_length). If provided,
           only positions where valid_tokens == 1 are noised;
           prompt positions (valid_tokens == 0) stay clean.
+      target: optional int torch.Tensor shaped like x: what the noised
+          positions run toward instead of x (self-correction).
     """
     uniform_tensor = torch.randint(
       0, self.vocab_size, x.shape, device=x.device)
@@ -749,7 +796,8 @@ class UniformState(Diffusion):
     else:
       move_indices = torch.rand(
         *x.shape, device=x.device) < 1 - alpha_t
-      xt = torch.where(move_indices, uniform_tensor, x)
+      xt = torch.where(move_indices, uniform_tensor,
+                       x if target is None else target)
     if valid_tokens is not None:
       xt = torch.where(valid_tokens.bool(), xt, x)
     return xt

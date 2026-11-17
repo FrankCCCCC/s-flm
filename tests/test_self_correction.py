@@ -88,7 +88,7 @@ def test_soft_prediction_is_the_softmax_weighted_sum_of_the_normalized_embedding
   directions = model.word_directions()
   assert torch.allclose(directions.split(3, dim=-1)[0].norm(dim=-1),
                         torch.ones(model.vocab_size, dtype=torch.float64, device=DEVICE))
-  soft = model.predict_from_origin(x, valid, directions)
+  soft = model.predict_from_origin(x, valid, soft=True)
   model.eval()
   log_p = model.forward(xt=model._origin_state(x, valid), sigma=torch.zeros(4, device=DEVICE))
   expected = (log_p.exp().double().unsqueeze(-1) * directions).sum(-2)
@@ -160,7 +160,7 @@ def test_a_share_gamma_of_the_sequences_runs_toward_the_prediction_the_rest_towa
     model.train()
     target, rows = model._self_correction_target(x, valid)
     assert rows.sum() == 4
-    expected = model.predict_from_origin(x, valid, model.word_directions() if mode == 'softmax' else None)
+    expected = model.predict_from_origin(x, valid, soft=mode == 'softmax')
     if mode == 'softmax':
       assert torch.allclose(target[rows], expected[rows], atol=1e-5)
       assert torch.equal(target[~rows], model.word_embedding[x[~rows]].double())
@@ -209,7 +209,7 @@ def test_random_target_puts_wrong_digits_on_blank_cells_only(monkeypatch):
   puzzle[blank_cells] = tok.empty_token_id
   bos = torch.tensor([tok.bos_token_id])
   x = torch.cat([bos, puzzle, bos, grid]).repeat(2000, 1).to(DEVICE)
-  target = model.random_wrong_target(x)
+  target = model.random_wrong_target(x, torch.ones_like(x))
   changed = target != x
   blank = torch.zeros_like(x, dtype=torch.bool)
   blank[:, tok.prompt_len:] = blank_cells.to(DEVICE)
