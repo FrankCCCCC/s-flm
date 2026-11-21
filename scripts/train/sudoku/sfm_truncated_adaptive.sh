@@ -16,6 +16,10 @@ SELF_COND="${SELF_COND:-false}"      # LangFlow-style self-conditioning
 # self-conditioning leaves the self-cond params unused on ~75% of steps (p_self_cond);
 # default ddp strategy (find_unused_parameters=false) errors on that -> enable when self-cond.
 if [ "${SELF_COND}" = "true" ]; then SC_STRAT="strategy.find_unused_parameters=true"; else SC_STRAT=""; fi
+SELF_CORRECTION="${SELF_CORRECTION:-False}"   # True: noise toward the model's prediction f_theta(z_0), the loss still against the data (training.self_correction)
+SELF_CORRECTION_TARGET="${SELF_CORRECTION_TARGET:-argmax}"   # argmax / softmax / random (training.self_correction_target)
+SELF_CORRECTION_GAMMA="${SELF_CORRECTION_GAMMA:-1.0}"   # share of the sequences on the self-correction bridge, the rest on the data bridge (training.self_correction_gamma)
+SELF_CORRECTION_RAMP="${SELF_CORRECTION_RAMP:-[0,0]}"   # [start,end] steps of the half-cosine rise of that share from 0 (training.self_correction_ramp)
 
 GLOBAL_BS=256
 BUF_SIZE=$((50 * GLOBAL_BS))
@@ -38,6 +42,10 @@ python -u -m main \
     noise.adaptive_buffer_size=${BUF_SIZE} \
     noise.adaptive_ema=0.9 \
     noise.adaptive_uniform_mix=1e-3 \
+    training.self_correction="${SELF_CORRECTION}" \
+    training.self_correction_target="${SELF_CORRECTION_TARGET}" \
+    training.self_correction_gamma="${SELF_CORRECTION_GAMMA}" \
+    training.self_correction_ramp="${SELF_CORRECTION_RAMP}" \
     loader.global_batch_size=${GLOBAL_BS} \
     loader.batch_size=${PER_GPU_BS} \
     loader.eval_batch_size=256 \

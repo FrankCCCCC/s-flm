@@ -11,6 +11,8 @@ OUTPUT_DIR="${OUTPUT_DIR:-${REPO_ROOT}/eval_runs/sudoku/duo_${DIFFICULTY}}"
 NUM_NODES="${NUM_NODES:-1}"
 DEVICES="${DEVICES:-1}"
 STEPS="${STEPS:-180}"
+TEMPERATURE="${TEMPERATURE:-1.0}"     # divides the logits; ~0 (e.g. 1e-3) puts the prediction on its top word, the analog of top_k_velocity=1
+NOISE_REMOVAL="${NOISE_REMOVAL:-ancestral}"   # last step: ancestral (sample) / greedy (argmax)
 
 cd "${REPO_ROOT}"
 
@@ -25,6 +27,8 @@ python -u -m main \
     algo=duo-base \
     sampler=ancestral \
     sampler.steps="${STEPS}" \
+    sampler.noise_removal="${NOISE_REMOVAL}" \
+    sampler.temperature="${TEMPERATURE}" \
     sudoku.batch_size=64 \
     loader.eval_batch_size=64 \
     loader.num_workers=4 \

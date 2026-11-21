@@ -26,6 +26,10 @@ SNR_CE="${SNR_CE:-false}"            # weight the CE by -SNR'(t)/2 (VDM variatio
 FORWARD_TYPE="${FORWARD_TYPE:-naive}" # gaussian: logits are a residual on log N(xt; a_t e_v, b_t^2 I) / naive: plain logits
 COV_WEIGHT="${COV_WEIGHT:-false}"    # weight the CE by |alpha_t'| (dt -> d alpha); not with SNR_CE or an adaptive schedule
 LOSS_TYPE="${LOSS_TYPE:-ce}"         # ce: denoising CE / elbo: the VDM NELBO (-SNR'(t)/2 ||e - E_p[e]||^2 + reconstruction CE + prior KL; algo.loss_type)
+SELF_CORRECTION="${SELF_CORRECTION:-False}"   # True: noise toward the model's prediction f_theta(z_0), the loss still against the data (training.self_correction)
+SELF_CORRECTION_TARGET="${SELF_CORRECTION_TARGET:-argmax}"   # argmax / softmax / random (training.self_correction_target)
+SELF_CORRECTION_GAMMA="${SELF_CORRECTION_GAMMA:-1.0}"   # share of the sequences on the self-correction bridge, the rest on the data bridge (training.self_correction_gamma)
+SELF_CORRECTION_RAMP="${SELF_CORRECTION_RAMP:-[0,0]}"   # [start,end] steps of the half-cosine rise of that share from 0 (training.self_correction_ramp)
 MAX_STEPS="${MAX_STEPS:-20000}"
 CKPT_EVERY="${CKPT_EVERY:-5000}"
 PER_GPU_BS="${PER_GPU_BS:-256}"      # micro-batch per GPU (accumulation = GLOBAL_BATCH / (DEVICES x PER_GPU_BS))
@@ -50,6 +54,10 @@ python -u -m main \
     algo.loss_type="${LOSS_TYPE}" \
     noise=autonomous \
     noise.tau_max="${TAU_MAX}" \
+    training.self_correction="${SELF_CORRECTION}" \
+    training.self_correction_target="${SELF_CORRECTION_TARGET}" \
+    training.self_correction_gamma="${SELF_CORRECTION_GAMMA}" \
+    training.self_correction_ramp="${SELF_CORRECTION_RAMP}" \
     loader.global_batch_size=256 \
     loader.batch_size=${PER_GPU_BS} \
     loader.eval_batch_size=${PER_GPU_BS} \
