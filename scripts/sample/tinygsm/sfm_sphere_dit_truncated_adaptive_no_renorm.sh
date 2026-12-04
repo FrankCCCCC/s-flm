@@ -12,6 +12,7 @@ DEVICES="${DEVICES:-1}"
 STEPS="${STEPS:-32}"
 VELOCITY="${VELOCITY:-exact}"        # sample / exact
 TOPK_VELOCITY="${TOPK_VELOCITY:--1}"   # 1 = top-1, -1 = full vocab (no top-k)
+EVAL_BS="${EVAL_BS:-32}"
 
 GLOBAL_BS=512
 BUF_SIZE=$((50 * GLOBAL_BS))
@@ -42,7 +43,7 @@ python -u -m main \
     sampler.velocity="${VELOCITY}" \
     sampler.top_k_velocity="${TOPK_VELOCITY}" \
     sampler.steps="${STEPS}" \
-    loader.eval_batch_size=32 \
+    loader.eval_batch_size="${EVAL_BS}" \
     loader.num_workers=4 \
     trainer.num_nodes="${NUM_NODES}" \
     trainer.devices="${DEVICES}" \

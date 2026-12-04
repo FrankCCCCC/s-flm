@@ -33,6 +33,15 @@ SELF_CORRECTION_RAMP="${SELF_CORRECTION_RAMP:-[0,0]}"   # [start,end] steps of t
 MAX_STEPS="${MAX_STEPS:-20000}"
 CKPT_EVERY="${CKPT_EVERY:-5000}"
 PER_GPU_BS="${PER_GPU_BS:-256}"      # micro-batch per GPU (accumulation = GLOBAL_BATCH / (DEVICES x PER_GPU_BS))
+LR_SCHED="${LR_SCHED:-constant}"        # constant: flat after the warmup / cosine: the same warmup, then cosine decay to 1e-6 at MAX_STEPS
+LR_WARMUP="${LR_WARMUP:-2500}"          # linear warmup steps
+FINETUNE_PATH="${FINETUNE_PATH:-}"      # fine-tune from this checkpoint's EMA weights (fresh optimizer, step 0); empty = from scratch
+
+case "${LR_SCHED}" in
+  constant) SCHED_ARGS=(lr_scheduler.num_warmup_steps=${LR_WARMUP}) ;;
+  cosine) SCHED_ARGS=(lr_scheduler=cosine_decay_warmup lr_scheduler.warmup_t=${LR_WARMUP} lr_scheduler.t_initial=$((MAX_STEPS - LR_WARMUP))) ;;
+  *) echo "LR_SCHED must be constant or cosine, got ${LR_SCHED}" >&2; exit 1 ;;
+esac
 
 cd "${REPO_ROOT}"
 
@@ -43,6 +52,8 @@ python -u -m main \
     seed="${SEED}" \
     model=tiny-sphere-dit \
     optim.lr="${LR}" \
+    "${SCHED_ARGS[@]}" \
+    training.finetune_path="${FINETUNE_PATH}" \
     algo=eflm \
     algo.invert_time_convention=false \
     algo.self_conditioning="${SELF_COND}" \
