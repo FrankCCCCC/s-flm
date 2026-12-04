@@ -56,6 +56,9 @@ training:
   self_correction_wrong_rate: 0.15  # random: probability an answer position (Sudoku: a blank cell) gets a wrong word; 0.15 of the 51 blanks is the 7.4-9.1 wrong cells per board the pre-trained model makes on validation boards
   self_correction_gamma: 1.0  # gamma: share of each micro-batch's sequences on the self-correction bridge (drawn at random, the rest stay on the data bridge), so the loss is (1 - gamma) CE_data + gamma CE_self-correction
   self_correction_ramp: [0, 0]  # [start, end] training steps: gamma_t rises from 0 to self_correction_gamma along a half cosine between them (0 before start); [0, 0] = gamma from step 0
+  self_correction_origin_t: 1.0  # DUO / S-FLM / EFLM, argmax / softmax: noise time of the state the prediction is made from; 1 = the sampler's start state (pure noise, independent of the data) / s < 1 = the data bridge at time s
+  self_correction_tau: 1.0  # DUO / S-FLM, schedule sampling: the self-correction rows only at times up to tau (0 = noise, 1 = data; their t rescaled into that range); 1 = every time
+  self_correction_fit_schedule: True  # adaptive noise schedule (noise.adaptive): the self-correction rows' (t, loss) pairs enter its fit too; False = only the data rows' (a self-correction row's loss also depends on its state; at tau < 1 their time range puts a jump into the fitted profile)
   # Used by D3LM only:
   sampling_eps_min: 1e-3
   sampling_eps_max: 1.0

@@ -182,6 +182,9 @@ class DUO_BASE(trainer_base.UniformState):
     assert x0.ndim == 2
     assert xt.ndim == 2
     assert not torch.is_tensor(dalpha_t) or dalpha_t.ndim == 2
+    if self.loss_type == 'ada_ce':
+      # The plain CE; the adaptive schedule draws its noise levels.
+      return -log_x_theta.gather(-1, x0.unsqueeze(-1)).squeeze(-1)
     x_reconst = log_x_theta.exp()
     x_bar_theta = self.vocab_size * alpha_t[
         :, :, None] * x_reconst + 1 - alpha_t[:, :, None]
@@ -345,6 +348,7 @@ class SFM(SelfConditioning, trainer_base.Diffusion):
     del output_tokens
     t = self._sample_t(x0.shape[0], current_accumulation_step)
     assert t.shape[0] == x0.shape[0]
+    t = self._self_correction_times(t, context)
     use_pure_noise = self._use_pure_noise(
       train_mode=train_mode, context=context)
     if use_pure_noise:
@@ -430,9 +434,9 @@ class EFLM(SelfConditioning, trainer_base.Diffusion):
     if backbone_type == 'sphere-arch' and not self.renormalize_weights:
       raise ValueError('Backbone sphere-arch requires '
                        'algo.renormalize_weights=True.')
-    if self.loss_type not in ('ce', 'elbo'):
-      raise ValueError(f'EFLM requires algo.loss_type in (ce, elbo), got '
-                       f'{self.loss_type}.')
+    if self.loss_type not in ('ce', 'elbo', 'ada_ce'):
+      raise ValueError(f'EFLM requires algo.loss_type in (ce, elbo, ada_ce), '
+                       f'got {self.loss_type}.')
 
   def _process_model_output(self, model_output, xt, sigma,
                             context=None):
@@ -507,7 +511,7 @@ class EFLM(SelfConditioning, trainer_base.Diffusion):
     del xt, low_var, context, train_mode
     if self.loss_type == 'elbo':
       return self.elbo_loss(log_x_theta, x0, alpha_t, dalpha_t, valid_tokens)
-    elif self.loss_type == 'ce':
+    elif self.loss_type in ('ce', 'ada_ce'):  # ada_ce: the plain CE, on an adaptive schedule
       ce_loss = self.ce_loss(log_x_theta, x0)
 
       if self.noise_sched_cov_weight:

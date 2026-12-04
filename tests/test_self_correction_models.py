@@ -10,6 +10,7 @@ pinned), the loss stays against the data. HBFM's tests: `test_self_correction.py
   * `q_xt` runs toward a target (words, or raw embeddings mapped like a
     word's), the prompt pinned to the data; `nll` scores the data;
   * `_loss` predicts only in training with the flag on, and every target trains;
+  * `training.self_correction_origin_t` < 1 predicts from the data bridge instead;
   * off Sudoku the random target puts wrong words on the answer positions.
 
 They need a GPU (the DiT's flash_attn kernels), like `test_hbfm.py`.
@@ -223,6 +224,44 @@ def test_a_mixed_softmax_batch_keeps_the_data_on_its_rows(monkeypatch, name):
     assert target.dtype == x.dtype and torch.equal(target[~rows], x[~rows])
   else:
     assert torch.equal(target[~rows], model.word_embedding[x[~rows]].to(target.dtype))
+
+
+@needs_gpu
+@pytest.mark.parametrize('name', MODELS)
+def test_origin_t_below_one_predicts_from_the_data_bridge(monkeypatch, name):
+  model = _build(monkeypatch, name, ['training.self_correction_origin_t=0.25'])
+  x = _tokens(model)
+  valid = _valid(x)
+  other = x.clone()
+  other[:, PROMPT:] = (other[:, PROMPT:] + 1) % model.vocab_size
+  torch.manual_seed(1)
+  start = model._self_correction_start(x, valid)
+  torch.manual_seed(1)
+  assert not torch.equal(model._self_correction_start(other, valid)['xt'], start['xt'])   # a trace of the answer
+  torch.manual_seed(1)
+  prediction = model.predict_from_origin(x, valid)
+  with torch.no_grad():
+    log_p = model.forward(**start)
+  assert torch.equal(prediction[:, PROMPT:], log_p.argmax(-1)[:, PROMPT:])
+
+
+@needs_gpu
+@pytest.mark.parametrize('name', ['duo', 'sfm'])
+def test_tau_keeps_the_self_correction_rows_at_times_up_to_tau(monkeypatch, name):
+  model = _build(monkeypatch, name, ['training.self_correction_tau=0.25'])
+  t = torch.linspace(1e-3, 1, 64, device=DEVICE)
+  rows = torch.arange(64, device=DEVICE) % 2 == 0
+  out = model._self_correction_times(t, trainer_base.TrainingContext(self_correction_rows=rows))
+  u = out if getattr(model, 'invert_time_convention', False) else 1 - out   # 0 = noise, 1 = data
+  assert (u[rows] <= 0.25 + 1e-6).all() and u[rows].max() > 0.2          # rescaled into [0, tau]
+  assert torch.equal(out[~rows], t[~rows])                                # the data rows keep their times
+  assert torch.equal(model._self_correction_times(t, trainer_base.TrainingContext()), t)
+  calls = []
+  times = model._self_correction_times
+  monkeypatch.setattr(model, '_self_correction_times', lambda t, c: (calls.append(c), times(t, c))[1])
+  x = _tokens(model)
+  model.nll(x, None, trainer_base.TrainingContext(bridge_target=x, self_correction_rows=rows[:len(x)]))
+  assert len(calls) == 1                                                  # nll draws its times through it
 
 
 @needs_gpu

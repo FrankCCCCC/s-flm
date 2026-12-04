@@ -63,6 +63,10 @@ class TrainerBase(L.LightningModule):
     self.config = config
     if hasattr(self.config.algo, 'loss_type'):
       self.loss_type = config.algo.loss_type
+      if self.loss_type == 'ada_ce' and not config.noise.adaptive:
+        raise ValueError('algo.loss_type=ada_ce is the plain CE at noise levels drawn by the '
+                         'adaptive (InfoNoise) schedule: it needs an adaptive noise config, '
+                         'e.g. noise=log-linear-adaptive.')
     self.tokenizer = tokenizer
     if vocab_size is None:
       self.vocab_size = len(self.tokenizer)
@@ -165,13 +169,13 @@ class TrainerBase(L.LightningModule):
 
   def predict_from_origin(self, x0, valid_tokens, soft=False):
     """Self-correction: what the bridge runs toward, x = f_theta(z_0) from the
-    posterior at the state the sampler starts from (`_sampler_start`; no
-    gradient, no dropout). soft: its `_soft_target`; else the argmax word,
+    posterior at the state the sampler starts from (`_self_correction_start`;
+    no gradient, no dropout). soft: its `_soft_target`; else the argmax word,
     [B, L], the prompt keeping its own."""
     training = self.backbone.training
     self.backbone.eval()
     with torch.no_grad():
-      log_p = self.forward(**self._sampler_start(x0, valid_tokens))
+      log_p = self.forward(**self._self_correction_start(x0, valid_tokens))
     self.backbone.train(training)
     # The no-grad pass cached detached autocast copies of the weights; the loss
     # forward that follows would reuse them and train nothing (see
@@ -290,6 +294,11 @@ class TrainerBase(L.LightningModule):
     self.noise.train()
 
   def on_load_checkpoint(self, checkpoint):
+    if self.config.noise.adaptive:
+      # A checkpoint trained on a fixed schedule (fine-tuning it with
+      # algo.loss_type=ada_ce) starts the adaptive one from its base.
+      for name, value in self.noise.state_dict().items():
+        checkpoint['state_dict'].setdefault(f'noise.{name}', value)
     if self.ema:
       self.ema.load_state_dict(checkpoint['ema'])
     # Copied from:
@@ -587,6 +596,14 @@ class TrainerBase(L.LightningModule):
       t_all = self.all_gather(t.detach()).reshape(-1)
       loss_all = self.all_gather(
         per_sample_loss.detach()).reshape(-1)
+      if (context.self_correction_rows is not None
+          and not self.config.training.self_correction_fit_schedule):
+        # Only the data rows: a self-correction row's loss also
+        # depends on its state, and at tau < 1 their time range would
+        # put a jump into the fitted profile.
+        data = self.all_gather(
+          context.self_correction_rows.to(t.dtype)).reshape(-1) == 0
+        t_all, loss_all = t_all[data], loss_all[data]
       self.noise.record_time_loss_pair(
         t_all, loss_all, self.global_step)
 
@@ -670,6 +687,33 @@ class Diffusion(TrainerBase):
     return dict(xt=xt, sigma=self._sigma_from_alphat(alpha_t),
                 context=TrainingContext(alpha_t=alpha_t))
 
+  def _self_correction_start(self, x0, valid_tokens):
+    """forward()'s inputs at the state the self-correction target is predicted
+    from: the sampler's start, or with training.self_correction_origin_t = s
+    < 1 the data bridge at noise time s, so the target depends on the data."""
+    s = self.config.training.self_correction_origin_t
+    if s >= 1:
+      return self._sampler_start(x0, valid_tokens)
+    invert = getattr(self, 'invert_time_convention', False)
+    t = torch.full((len(x0),), 1 - s if invert else s, device=x0.device)
+    _, alpha_t = self.noise(t)
+    alpha_t = alpha_t.unsqueeze(-1)
+    xt = self.q_xt(x0, alpha_t, use_pure_noise=False, valid_tokens=valid_tokens)
+    return dict(xt=xt, sigma=self._sigma_from_alphat(alpha_t),
+                context=TrainingContext(alpha_t=alpha_t))
+
+  def _self_correction_times(self, t, context):
+    """Schedule sampling: the self-correction rows only at times up to
+    training.self_correction_tau (0 = noise, 1 = data), their t rescaled into
+    that range; the other rows keep theirs."""
+    tau = self.config.training.self_correction_tau
+    rows = getattr(context, 'self_correction_rows', None)
+    if rows is None or tau >= 1:
+      return t
+    invert = getattr(self, 'invert_time_convention', False)
+    u = tau * (t if invert else 1 - t)  # 0 = noise, 1 = data
+    return torch.where(rows, u if invert else 1 - u, t)
+
   def nll(self, x0, output_tokens, context,
           current_accumulation_step=None, train_mode=False,
           valid_tokens=None):
@@ -677,6 +721,7 @@ class Diffusion(TrainerBase):
     t = self._sample_t(x0.shape[0],
                        current_accumulation_step)
     assert t.shape[0] == x0.shape[0]
+    t = self._self_correction_times(t, context)
     use_pure_noise = self._use_pure_noise(
       train_mode=train_mode, context=context)
     if use_pure_noise:

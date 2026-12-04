@@ -3,7 +3,7 @@ diffusion_type: sphere
 backbone: sphere-dit
 parameterization: mean
 time_conditioning: True
-loss_type: ce
+loss_type: ce  # ce: denoising CE / ada_ce: the same CE, named for runs on an adaptive (InfoNoise) schedule, which it then requires
 T: 0
 causal_attention: False
 adaLN: True

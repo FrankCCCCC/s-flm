@@ -6,5 +6,5 @@ time_conditioning: True
 T: 0  # 0 (continuous time) / 1000 
 subs_masking: False
 causal_attention: False
-loss_type: elbo  # elbo, low_var
+loss_type: elbo  # elbo, low_var / ada_ce: the plain CE of the prediction at noise levels drawn by an adaptive (InfoNoise) schedule, which samples where the CE changes (needs e.g. noise=log-linear-adaptive)
 adaLN: True

@@ -174,7 +174,10 @@ def _numbers_equal(pred, gold):
     if pred is None or gold is None:
         return False
     if isinstance(pred, float) or isinstance(gold, float):
-        return abs(float(pred) - float(gold)) <= 1e-3
+        try:
+            return abs(float(pred) - float(gold)) <= 1e-3
+        except OverflowError:  # an int beyond float range: no GSM8K answer
+            return False
     return int(pred) == int(gold)
 
 

@@ -34,6 +34,15 @@ omegaconf.OmegaConf.register_new_resolver(
   'div_up', lambda x, y: (x + y - 1) // y)
 
 
+def _dump_json_atomic(obj, path):
+  """json.dump to a temporary file next to `path`, then rename it over `path`: a second writer of the same path (two
+  jobs on one eval) or a reader never meets a partial or mixed file (on GCP's NFS a rewrite left the old tail)."""
+  tmp = f'{path}.{os.getpid()}.{time.time_ns()}.tmp'
+  with open(tmp, 'w') as f:
+    json.dump(obj, f, indent=2)
+  os.replace(tmp, path)
+
+
 def _load_from_checkpoint(diffusion_model, config, tokenizer):
   # if 'hf' in config.algo.backbone:
   #   return diffusion_model(
@@ -298,8 +307,11 @@ def _train(diffusion_model, config, logger, tokenizer):
 
   if config.training.finetune_path != '':
     assert utils.fsspec_exists(config.training.finetune_path)
+    # On the CPU: without map_location every DDP rank restores the
+    # checkpoint's CUDA tensors onto cuda:0 (~2.7 GB each there).
     model = diffusion_model.load_from_checkpoint(
       config.training.finetune_path,
+      map_location='cpu',
       tokenizer=tokenizer,
       config=config)
     # A new run from the weights the checkpoint was evaluated with (its EMA),
@@ -412,8 +424,7 @@ def _sample_gsm8k(diffusion_model, config, logger, tokenizer, fabric):
   avg_nfe = total_nfe / max(num_batches, 1)
   logger.info(f'Rank {rank}: average NFE per batch: {avg_nfe:.1f}')
 
-  with open(rank_json_path, 'w') as f:
-    json.dump(records, f, indent=2)
+  _dump_json_atomic(records, rank_json_path)
   logger.info(f'Rank {rank}: saved {len(records)} records to {rank_json_path}')
 
   fabric.barrier()
@@ -457,6 +468,8 @@ def _gsm8k_eval(diffusion_model, config, logger, tokenizer):
         rec['response_ground_truth'],
         timeout_s=config.gsm8k.timeout))
       for rec in samples], dtype=np.int32)
+    for rec, c in zip(samples, per_sample_correct):
+      rec['correct'] = bool(c)
     correct = int(per_sample_correct.sum())
     # Optionally: bootstrapped 95% CI (test-set bootstrap, percentile method).
     # When bootstrap_size > 1 the reported `accuracy` is the bootstrap mean
@@ -494,8 +507,7 @@ def _gsm8k_eval(diffusion_model, config, logger, tokenizer):
                'records': samples}
     if config.gsm8k.input_file is not None:
       results['input_file'] = config.gsm8k.input_file
-    with open(merged_path, 'w') as f:
-      json.dump(results, f, indent=2)
+    _dump_json_atomic(results, merged_path)
     logger.info(f'Results saved to {merged_path}')
 
   fabric.barrier()
