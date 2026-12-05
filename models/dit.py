@@ -625,6 +625,41 @@ class DIT(nn.Module, huggingface_hub.PyTorchModelHubMixin):
       adaLN=self.adaLN)
     self.ctx_cached_len = 0
 
+    if config.model.get('pretrained_ckpt_path') is not None:
+      self.load_pretrained_from(config.model.pretrained_ckpt_path)
+
+  def load_pretrained_from(self, ckpt_path: str) -> None:
+    """Initialize from a sphere-DiT (S-FLM) Lightning checkpoint's raw weights.
+
+    Copies every `backbone.*` tensor whose name and shape match; when only dim 0
+    differs (the vocabulary: MDLM's extra mask row) the overlapping prefix, the
+    rest keeps its fresh init. `sphere_embed.weight` -> `vocab_embed.embedding`,
+    with its rows normalized onto the unit sphere, as the S-FLM blocks saw them.
+    """
+    src = torch.load(ckpt_path, map_location='cpu',
+                     weights_only=False)['state_dict']
+    own = self.state_dict()
+    loaded = set()
+    for k, v in src.items():
+      if not k.startswith('backbone.'):
+        continue
+      k = k[len('backbone.'):]
+      if k == 'sphere_embed.weight':
+        k, v = 'vocab_embed.embedding', F.normalize(v, dim=-1)
+      if k not in own:
+        continue
+      if own[k].shape == v.shape:
+        own[k] = v
+      elif own[k].ndim == v.ndim >= 1 and own[k].shape[1:] == v.shape[1:]:
+        n = min(own[k].shape[0], v.shape[0])
+        own[k] = torch.cat([v[:n], own[k][n:]])
+      else:
+        continue
+      loaded.add(k)
+    self.load_state_dict(own)
+    print(f'[DIT.load_pretrained_from] {ckpt_path}: loaded {len(loaded)}'
+          f'/{len(own)}, fresh {sorted(set(own) - loaded)}')
+
   def _get_bias_dropout_scale(self):
     if self.training:
       return bias_dropout_add_scale_fused_train

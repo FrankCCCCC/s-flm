@@ -6,3 +6,4 @@ length: 1024
 n_blocks: 12
 n_heads: 12
 dropout: 0.1
+pretrained_ckpt_path: null   # S-FLM sphere-DiT Lightning checkpoint to initialize from (DIT.load_pretrained_from); null = fresh init

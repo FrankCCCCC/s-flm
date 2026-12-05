@@ -1,0 +1,8 @@
+train: humaneval
+valid: humaneval
+tokenizer_name_or_path: gpt2
+cache_dir: data_cache
+wrap: False
+streaming: False
+insert_train_eos: True
+insert_valid_eos: True

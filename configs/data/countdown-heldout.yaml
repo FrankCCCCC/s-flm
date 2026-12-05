@@ -1,0 +1,12 @@
+train: countdown_heldout
+valid: countdown_heldout
+tokenizer_name_or_path: gpt2
+cache_dir: data_cache
+subset: verified_Qwen2.5-7B-Instruct  # the SFT subset (data/countdown.yaml): its problems are excluded, as are the test ones
+heldout_size: 2000  # problems of the 'all' config, half with 3 numbers and half with 4
+heldout_seed: 42
+separator: "\n"
+wrap: False
+streaming: False
+insert_train_eos: True
+insert_valid_eos: True

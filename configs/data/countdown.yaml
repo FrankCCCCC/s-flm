@@ -1,0 +1,15 @@
+train: countdown
+valid: countdown
+tokenizer_name_or_path: gpt2
+cache_dir: data_cache
+subset: verified_Qwen2.5-7B-Instruct  # HuggingFaceTB/Countdown-Task-GOLD config with teacher completions; also verified_Qwen3-4B-Instruct-2507, verified_Qwen2.5-0.5B-Instruct
+wrap: False
+streaming: False
+insert_train_eos: True
+insert_valid_eos: True
+separator: "\n"
+train_on_prompt: False
+train_on_pad: True
+filter_too_long: True
+val_ratio: 0.02
+val_seed: 42

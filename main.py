@@ -20,6 +20,9 @@ from tqdm import tqdm, trange
 import algo
 from callbacks.throughput import ThroughputCallback
 import dataloader
+from databench.countdown import verifier as countdown_verifier
+from databench.opencoder import verifier as code_verifier
+from databench.utils import _load_from_checkpoint, _pad_prefix_batch
 import sandbox_gsm8k
 import utils
 
@@ -32,18 +35,6 @@ omegaconf.OmegaConf.register_new_resolver(
   'eval', eval)
 omegaconf.OmegaConf.register_new_resolver(
   'div_up', lambda x, y: (x + y - 1) // y)
-
-
-def _load_from_checkpoint(diffusion_model, config, tokenizer):
-  # if 'hf' in config.algo.backbone:
-  #   return diffusion_model(
-  #     config, tokenizer=tokenizer).to('cuda')
-  
-  return diffusion_model.load_from_checkpoint(
-    config.eval.checkpoint_path,
-    tokenizer=tokenizer,
-    config=config,
-    strict=config.eval.strict_loading)
 
 
 @L.pytorch.utilities.rank_zero_only
@@ -324,23 +315,6 @@ def _load_generated_gsm8k(config, logger):
   if isinstance(loaded, dict) and 'records' in loaded:
     return loaded['records']
   return loaded
-
-
-def _pad_prefix_batch(id_lists, device):
-  """Pad a list of 1D tensors into a batch.
-
-  Returns:
-    padded: (B, max_len) int64 tensor, zero-padded.
-    lengths: (B,) int64 tensor of actual lengths.
-  """
-  lengths = torch.tensor(
-    [len(ids) for ids in id_lists], device=device)
-  max_len = int(lengths.max())
-  padded = torch.zeros(
-    len(id_lists), max_len, dtype=torch.long, device=device)
-  for i, ids in enumerate(id_lists):
-    padded[i, :len(ids)] = ids.to(device)
-  return padded, lengths
 
 
 def _sample_gsm8k(diffusion_model, config, logger, tokenizer, fabric):
@@ -664,6 +638,10 @@ def main(config):
     _eval_ppl(**kwargs)
   elif config.mode == 'gsm8k_eval':
     _gsm8k_eval(**kwargs)
+  elif config.mode == 'countdown_eval':
+    countdown_verifier._countdown_eval(**kwargs)
+  elif config.mode == 'code_eval':
+    code_verifier._code_eval(**kwargs)
   elif config.mode == 'sudoku_eval':
     _sudoku_eval(**kwargs)
   elif config.mode == 'train':

@@ -1,0 +1,12 @@
+# the held-out problems of data/opencoder.yaml, for pass@1 on validation (mode=code_eval)
+train: opencoder_heldout
+valid: opencoder_heldout
+tokenizer_name_or_path: gpt2
+cache_dir: data_cache
+subset: educational_instruct
+heldout_size: 500
+heldout_seed: 42
+wrap: False
+streaming: False
+insert_train_eos: True
+insert_valid_eos: True

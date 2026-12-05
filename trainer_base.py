@@ -444,7 +444,7 @@ class TrainerBase(L.LightningModule):
     # input and output layers, the time embedding, norms, biases and the noise schedule are not decayed)
     hidden = {id(p) for n, p in self.backbone.named_parameters()
               if p.ndim == 2 and re.search(r'(^|\.)blocks\.\d+\.', n)}
-    if self.config.optim == 'muon':
+    if self.config.optim.name == 'muon':
       # Muon on the hidden matrices; AdamW on the rest
       params = list(self._get_parameters())
       optimizer = MuonAdamW(
@@ -458,7 +458,7 @@ class TrainerBase(L.LightningModule):
         momentum=self.config.optim.get('muon_momentum', 0.95))
       LOGGER.info(f'Muon on {len(optimizer.param_groups[0]["params"])} matrices, '
                   f'AdamW on {len(optimizer.param_groups[1]["params"])} other tensors')
-    elif self.config.optim == 'adamw':
+    elif self.config.optim.name == 'adamw':
       optimizer = torch.optim.AdamW(
       self._get_parameters(),
       lr=self.config.optim.lr,

@@ -1,0 +1,11 @@
+train: countdown_test
+valid: countdown_test
+tokenizer_name_or_path: gpt2
+cache_dir: data_cache
+separator: "\n"
+wrap: False
+streaming: False
+insert_train_eos: True
+insert_valid_eos: True
+test_size: null  # N: a fixed subset of N test problems, stratified by the number of given numbers (null = all 10k)
+test_seed: 42

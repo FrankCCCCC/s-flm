@@ -1,0 +1,16 @@
+# HumanEval-style SFT on OpenCoder-LLM/opc-sft-stage2 (dataloader.get_code_sft_dataset)
+train: opencoder
+valid: opencoder
+tokenizer_name_or_path: gpt2
+cache_dir: data_cache
+subset: educational_instruct  # 118k Python problems with tests, decontaminated against HumanEval / MBPP by OpenCoder
+heldout_size: 500  # held-out problems for pass@1 on validation (data/opencoder-heldout.yaml); same seed there
+heldout_seed: 42
+wrap: False
+streaming: False
+insert_train_eos: True
+insert_valid_eos: True
+train_on_pad: True
+filter_too_long: True
+val_ratio: 0.01
+val_seed: 42
