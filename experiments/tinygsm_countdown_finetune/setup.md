@@ -2,7 +2,7 @@
 
 Load the released TinyGSM checkpoints of DUO, S-FLM, MDLM and AR (https://huggingface.co/jdeschena/s-flm/tree/main/tinygsm)
 and fine-tune (SFT) all four on Countdown (HuggingFaceTB/Countdown-Task-GOLD)
-with hyperparameters set from related work for a fair comparison
+with hyperparameters set from related work for a fair comparison. Evaluate on Countdown test subset (HuggingFaceTB/Countdown-Task-GOLD)
 
 ## Baselines, TinyGSM Pretrained Exp: Setting Up
 
@@ -17,7 +17,7 @@ with hyperparameters set from related work for a fair comparison
     - Training Steps: **30k**, Batch Size: **512**, Max Seq Len: **512**, bf16, EMA 0.9999 (restarted at the init: EMA num_updates 0)
     - Convergence: score each on `data=countdown-heldout data.heldout_size=500` (Evaluation 2 settings); if the best score still rose >= 2 points over the last 25 % of steps, train 50 % more steps and check again; also evaluate the best held-out checkpoint below
     - 3 random seed: {1, 2, 3}
-    - All other config remain default, same as papers/Language Modeling with Hyperspherical Flows.pdf (`scripts/train/tinygsm/{duo,sfm_sphere_dit_truncated_adaptive_no_renorm,mdlm,ar}.sh`)
+    - All other config remain default, same as papers/Language Modeling with Hyperspherical Flows.pdf (`scripts/train/countdown/{duo,sfm,mdlm,ar}.sh`)
     - Checkpoint every 5k steps
 
 ---
