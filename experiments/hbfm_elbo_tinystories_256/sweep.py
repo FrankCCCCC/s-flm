@@ -27,6 +27,13 @@ Sites (each reached over ssh at `host`; code copy with `--sync-code`, results ba
          micro-batch 16 per cell. The env, data and HF cache are copies in SFM_HOME, since the
          /share/thickstun ones behind ~/anaconda3 and ~/.cache are not readable by sc3379.
 Micro-batch 32 used 23 GB on the A100 smoke test (job 795047).
+  desa   GOAL 2 (setup.md, 2026-11-09): sc3379@unicorn desa as a6000, but from THIS checkout (only it has
+         the random-feature map) with outputs in its outputs/ (setup.md). Always pass --cells: the other
+         cells live in the a6000 site's outputs, so here they would look unfinished.
+
+GOAL 2 cells (g2_*): GOAL 1's best recipe (ub 0.6 trunc_exp, fix, K -0.5, rate 3, S 64, GPT-2 XL, dropout 0,
+peak LR 2e-3 held to 20k then cosine; 1.6832) with one structural knob changed: the number of H^3 factors
+M (EMBED_DIM = 3M; ub and rate scaled with M), the forward_type, or the random-feature input map.
 
 ORCHESTRATION ONLY. Idempotent: a cell with eval/nelbo.json (eval/nelbo_{steps}.json for a stage;
 local, after `--pull`) or a queued job of the same name is skipped; a resubmitted cell resumes from
@@ -43,6 +50,7 @@ import glob
 import json
 import math
 import os
+import shlex
 import subprocess
 import sys
 import textwrap
@@ -54,7 +62,7 @@ OUT = f'{REPO}/outputs/{NAME}'
 JOB = 'hbfm_elbo_ts'
 KEY = os.environ.get('SWEEP_KEY', '/home/sc3379/.ssh/unicorn_internal')   # laptop: ~/.ssh/cornell
 SFM_HOME = '/share/desa/nfs02/sc3379/sfm_home'   # sc3379 env, data and HF cache (/share/thickstun is not readable)
-CODE = ['*.py', 'configs', 'models', 'numeric', 'callbacks', 'scripts', 'data', 'tests', 'experiments/hbfm_rlf_ada_curv',
+CODE = ['*.py', 'configs', 'models', 'numeric', 'random_features', 'callbacks', 'scripts', 'data', 'tests', 'experiments/hbfm_rlf_ada_curv',
         'experiments/hbfm_rlf_ada_curv_tinystories_256']   # curvature_ts.py and its load_cell
 
 NUM_WORDS = 16   # words drawn from p_theta per token for the path-KL rate
@@ -81,9 +89,37 @@ SITES = {
                 sbatch1='--partition=desa,gpu --exclude=desa-compute-01 --constraint="ampere|ada" --gres=gpu:1 '
                         '--cpus-per-task=8 --mem=64G'),   # scores also backfill the shared gpu partition (Ampere/Ada only)
 }
+SITES['desa'] = dict(SITES['a6000'], repo=REPO, out=f'{REPO}/outputs', wandb_sync=True,   # each job uploads its cell
+                     sbatch1='--partition=desa --exclude=desa-compute-01 --gres=gpu:1 --cpus-per-task=8 --mem=64G')
+GCP = '/home/sc3379_cornell_edu'   # GOAL 2's paid overflow (setup.md): Cluster Toolkit Slurm, /home on Filestore, ssh via IAP
+SITES['gcp'] = dict(
+  # 2026-11-11: redeployed in project leave-one-out (deployment/gcp); the controller is also the login node
+  host='sc3379_cornell_edu@mlslurmhyp-controller', repo=f'{GCP}/s-flm', out=f'{GCP}/s-flm/outputs',
+  into=f'{REPO}/outputs',   # where --pull copies its results (setup.md: outputs/hbfm_elbo_tinystories_256)
+  ssh='ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/home/sc3379/.ssh/google_compute_known_hosts '
+      '-o ProxyCommand="/home/sc3379/google-cloud-sdk/bin/gcloud compute start-iap-tunnel %h 22 --listen-on-stdin '
+      '--zone us-central1-a --project leave-one-out --verbosity=error" -i /home/sc3379/.ssh/google_compute_engine',
+  envbin='/opt/conda/envs/sfm/bin',   # the image's env; its pyarrow 26 fails on its numpy 1.26, so pyarrow 24 sits in pyfix/
+  env=f'export PYTHONPATH={GCP}/pyfix HF_HOME={GCP}/sfm_home/hf XDG_CACHE_HOME={GCP}/sfm_home/cache '
+      f'WANDB_CACHE_DIR={GCP}/sfm_home/cache/wandb WANDB_CONFIG_DIR={GCP}/sfm_home/cache/wandb; '
+      f'cat {GCP}/sfm_home/data_cache/tinystories_*_wrapped.dat/*.arrow > /dev/null   # cold Filestore cache (Agent.md)',
+  cache=f'{GCP}/sfm_home/data_cache', tmp=f'{GCP}/tmp',
+  devices=1, per_gpu_bs=32, workers=4,   # one A100 40 GB per job (A2_CPUS quota 12 = one VM)
+  sbatch='--partition=a100-40g-x1,a100-80g-x1 --gres=gpu:1 --cpus-per-task=6',   # 80 GB x1: fallback when 40 GB is out
+  sbatch1='--partition=a100-40g-x1,a100-80g-x1 --gres=gpu:1 --cpus-per-task=6')
+# one 8 x A100 40 GB node per cell (a2-highgpu-8g; spot first): ~8x a 1-GPU job's speed, the same global batch 512
+# (accumulation 2), and per GPU-hour no dearer on demand (cheaper on spot). A spot preemption requeues from last.ckpt.
+SITES['gcp8'] = dict(SITES['gcp'], devices=8, per_gpu_bs=32,
+                     sbatch='--partition=a100-40g-x8-spot,a100-40g-x8 --gres=gpu:8 --cpus-per-task=48')
+# 4 x / 2 x A100 40 GB per cell (a2-highgpu-4g / -2g, on demand; partitions added 2026-11-11 for the 8 x stockout):
+# the same global batch 512 (accumulation 4 / 8)
+SITES['gcp4'] = dict(SITES['gcp'], devices=4, per_gpu_bs=32, sbatch='--partition=a100-40g-x4 --gres=gpu:4 --cpus-per-task=24')
+SITES['gcp2'] = dict(SITES['gcp'], devices=2, per_gpu_bs=32, sbatch='--partition=a100-40g-x2 --gres=gpu:2 --cpus-per-task=12')
 
 ANCHOR = dict(rate=3, k=-0.5, ub=None, words=NUM_WORDS, embed=PRETRAINED_EMBED, lr=3e-4,
-              sched='constant', sched_from=0, hold=3500, dropout=0.1)   # ub None = exp
+              sched='constant', sched_from=0, hold=3500, dropout=0.1,   # ub None = exp
+              m=16, fwd='naive', feat=None)   # H^3 factors (EMBED_DIM 3m), forward_type, random_feature_type (None = coords)
+BEST = dict(ub=0.6, lr=2e-3, sched='wsd', hold=17500, words=64, dropout=0)   # GOAL 1's best (wave 42, 1.6832)
 CELLS = {   # name: what differs from the anchor (PROPOSAL_RATE, GAUSS_CURV, trunc_exp ub, ELBO_NUM_WORDS, embedding, LR,
             # LR_SCHED, LR_SCHED_FROM, LR_HOLD_STEPS, DROPOUT)
   'r3_K0.5': {},     # anchor
@@ -229,6 +265,65 @@ CELLS = {   # name: what differs from the anchor (PROPOSAL_RATE, GAUSS_CURV, tru
   # wave 44 (fix, desa, to 30k from step 0, in wave 37's GPUs): the corner of the 2 x 2 (peak 2e-3 / 3e-3 x hold 14k /
   # 20k) around wave 31, with waves 42 and 43
   'r3_K0.5_ub0.6_S64_lr3e-3_wsd20k_do0': dict(ub=0.6, lr=3e-3, sched='wsd', hold=17500, words=64, dropout=0),
+  # GOAL 2 wave A (desa site, staged): one structural knob off BEST. The evidence for a word adds over the factors,
+  # so M is tried at BEST's ub and with ub ~ 1/M and rate ~ M (the proposal shape rate * ub = 1.8 kept)
+  'g2_M32_ub0.6': dict(BEST, m=32),
+  'g2_M32_ub0.3_r6': dict(BEST, m=32, ub=0.3, rate=6),
+  'g2_M8_ub1.2_r1.5': dict(BEST, m=8, ub=1.2, rate=1.5),
+  'g2_M16_sphere': dict(BEST, feat='sphere'),   # SphericalFeature, degree 4, exp_decay radial (the defaults)
+  'g2_M16_horo': dict(BEST, fwd='horosphere'),
+  # GOAL 2 wave B (6k: M 32 +1.7% matched / +6.3% at ub 0.6, M 8 +0.24%, then -0.32% at 10k): M 4 at the matched
+  # horizon, and M 8 at a shorter one (its recon. CE at ub 1.2 is below B's, so its clock runs longer than B's)
+  'g2_M4_ub2.4_r0.75': dict(BEST, m=4, ub=2.4, rate=0.75),
+  'g2_M8_ub1_r1.8': dict(BEST, m=8, ub=1.0, rate=1.8),
+  # GOAL 2 wave C (sphere 6k 1.9402, -0.81% vs B; M 8 10k -0.32%): the two together
+  'g2_M8_ub1.2_r1.5_sphere': dict(BEST, m=8, ub=1.2, rate=1.5, feat='sphere'),
+  # and the sphere map's own knobs at M 16 (horosphere 6k +0.61%: the input map is the lever): the boundary-phase
+  # radial channels (Oct 24, (H^3)^3: 1.989 vs 2.009 for the tanh ones) and a higher degree
+  'g2_M16_sphere_phase': dict(BEST, feat='sphere', sphere=dict(SPHERE_RADIAL_TYPE='phase')),
+  'g2_M16_sphere_L6': dict(BEST, feat='sphere', sphere=dict(SPHERE_DEGREE=6)),
+  # desa (M 8 ub 1.0 6k 1.9541, the best coordinate cell): the sphere map at that horizon
+  'g2_M8_ub1_r1.8_sphere': dict(BEST, m=8, ub=1.0, rate=1.8, feat='sphere'),
+  # GCP (M 8 at ub 1.0 has B's recon. CE, 0.321 vs 0.318, and a 9.6% lower estimator std): M 4 and M 32 at the
+  # recon.-matched horizon ub = 0.6 (M / 16)^-0.74 (fit to M 8: 1.0 / 0.6 = 2^0.74), rate * ub = 1.8 kept
+  'g2_M4_ub1.7_r1.06': dict(BEST, m=4, ub=1.7, rate=1.06),
+  'g2_M32_ub0.36_r5': dict(BEST, m=32, ub=0.36, rate=5),
+  # desa (M 4 at ub 1.7 6k 1.9453, -0.55% vs B, B's recon. CE 0.320; at matched clocks 16 / 8 / 4 = 1.956 / 1.954 / 1.945):
+  # the next step down, M 2 at the same recon.-matched horizon law (0.6 * 8^0.74 = 2.8)
+  'g2_M2_ub2.8_r0.64': dict(BEST, m=2, ub=2.8, rate=0.64),
+  # desa (M 8 ub 1.2, 1.2x its recon.-matched ub 1.0, ends 30k at 1.6706, -0.75% vs B; its lead grew 6k -> 10k -> 30k):
+  # M 4 at 1.2x its recon.-matched horizon 1.7
+  'g2_M4_ub2_r0.9': dict(BEST, m=4, ub=2.0, rate=0.9),
+  # user 2026-11-10 ("tune the time horizon, curv, and time_exp to fit the growing M"): K at M 32, at g2_M32_ub0.36_r5's
+  # unit clock (|K| ub = 0.18, unit rate 10), so only the state scale R = 1/sqrt|K| changes (1.41 -> 2)
+  'g2_M32_K0.25_ub0.72_r2.5': dict(BEST, m=32, k=-0.25, ub=0.72, rate=2.5),
+  # the proposal rate fitted per M (14:15 Nov 10): the trunc_exp rate minimising the time-sampling variance of the
+  # measured path-KL profile (nelbo_variance --ubs on keep-6000) gives rate * ub = 3.6 / 4.3-4.8 / 5.0 / 4.9 for
+  # M 4 / 8 / 16 / 32, against the 1.8 every cell used (5-7x the variance). Each is paired with the same cell at 1.8.
+  'g2_M8_ub1.2_r4': dict(BEST, m=8, ub=1.2, rate=4),
+  'g2_M4_ub1.7_r2.1': dict(BEST, m=4, ub=1.7, rate=2.1),
+  'g2_M32_ub0.36_r14': dict(BEST, m=32, ub=0.36, rate=14),
+  # K at M 32 at the fitted shape: g2_M32_ub0.36_r14's unit clock and unit rate (0.18, 28) at K -0.25 (R 1.41 -> 2)
+  'g2_M32_K0.25_ub0.72_r7': dict(BEST, m=32, k=-0.25, ub=0.72, rate=7),
+  # user 2026-11-10 ("you might also try MUON optimizer"): trainer_base.MuonAdamW (Muon on the blocks' 2D weights,
+  # update RMS matched to AdamW, so the same LR schedule), on the best 30k cell (M 8 ub 1.2: 1.9606 / 1.8561 / 1.6706)
+  'g2_M8_ub1.2_r1.5_muon': dict(BEST, m=8, ub=1.2, rate=1.5, opt='muon'),
+  # Muon at M 8 ub 1.2: 6k 1.9233 (-1.90% vs AdamW's 1.9606, Nov 11 00:00): Muon on the two other leading cells
+  'g2_M16_sphere_muon': dict(BEST, feat='sphere', opt='muon'),
+  'g2_M4_ub2_r0.9_muon': dict(BEST, m=4, ub=2.0, rate=0.9, opt='muon'),
+  # the peak LR under Muon (2e-3 is AdamW's best, carried over by the RMS matching): x2 and x1/2 (GCP, Nov 11)
+  'g2_M8_ub1.2_r1.5_muon_lr4e-3': dict(BEST, m=8, ub=1.2, rate=1.5, opt='muon', lr=4e-3),
+  'g2_M8_ub1.2_r1.5_muon_lr1e-3': dict(BEST, m=8, ub=1.2, rate=1.5, opt='muon', lr=1e-3),
+  # user 2026-11-11 ("try tune adamw parameter", EDM2 = Karras et al. 2312.02696) on the best AdamW cell: Adam's beta2
+  # (EDM2 config B: 0.999 -> 0.99, a faster response to changes in gradient magnitude; 0.95 brackets it) and weight
+  # decay on the blocks' 2D weights (control of the effective LR, EDM2 sec. 2.3 / Kosson et al. 2305.17212)
+  'g2_M8_ub1.2_r1.5_b2-0.99': dict(BEST, m=8, ub=1.2, rate=1.5, b2=0.99),
+  'g2_M8_ub1.2_r1.5_b2-0.95': dict(BEST, m=8, ub=1.2, rate=1.5, b2=0.95),
+  'g2_M8_ub1.2_r1.5_wd0.1': dict(BEST, m=8, ub=1.2, rate=1.5, wd=0.1),
+  # Muon with weight decay 0.1 on the hidden matrices (Liu et al. 2025: decay keeps Muon's weight RMS bounded on long runs)
+  'g2_M8_ub1.2_r1.5_muon_wd0.1': dict(BEST, m=8, ub=1.2, rate=1.5, opt='muon', wd=0.1),
+  # Muon + beta2 0.95 for its AdamW group (embeddings, readout, norms): AdamW b2 0.95 gave -0.96% at 6k (20:05 Nov 11)
+  'g2_M8_ub1.2_r1.5_muon_b2-0.95': dict(BEST, m=8, ub=1.2, rate=1.5, opt='muon', b2=0.95),
 }
 ARMS = {   # arm: (curvature_bound, cells)
   'ada': (4, ['r3_K0.5', 'r1.5_K0.5', 'r5_K0.5', 'r6_K1',                                  # wave 1
@@ -276,13 +371,27 @@ ARMS = {   # arm: (curvature_bound, cells)
        'r3_K0.5_ub0.6_S64_lr4e-3_lin_do0',                                        # wave 41
        'r3_K0.5_ub0.6_S64_lr2e-3_wsd20k_do0',                                     # wave 42
        'r3_K0.5_ub0.6_S64_lr3e-3_wsd14k_do0',                                     # wave 43
-       'r3_K0.5_ub0.6_S64_lr3e-3_wsd20k_do0']),                                   # wave 44
+       'r3_K0.5_ub0.6_S64_lr3e-3_wsd20k_do0',                                     # wave 44
+       'g2_M32_ub0.6', 'g2_M32_ub0.3_r6', 'g2_M8_ub1.2_r1.5', 'g2_M16_sphere', 'g2_M16_horo',   # GOAL 2 wave A
+       'g2_M4_ub2.4_r0.75', 'g2_M8_ub1_r1.8',   # GOAL 2 wave B
+       'g2_M8_ub1.2_r1.5_sphere', 'g2_M16_sphere_phase', 'g2_M16_sphere_L6',   # GOAL 2 wave C
+       'g2_M8_ub1_r1.8_sphere', 'g2_M4_ub1.7_r1.06', 'g2_M32_ub0.36_r5',
+       'g2_M2_ub2.8_r0.64', 'g2_M4_ub2_r0.9',   # GOAL 2 wave E
+       'g2_M32_K0.25_ub0.72_r2.5',   # GOAL 2 wave F
+       'g2_M8_ub1.2_r4', 'g2_M4_ub1.7_r2.1', 'g2_M32_ub0.36_r14', 'g2_M32_K0.25_ub0.72_r7',
+       'g2_M8_ub1.2_r1.5_muon', 'g2_M16_sphere_muon', 'g2_M4_ub2_r0.9_muon',
+       'g2_M8_ub1.2_r1.5_muon_lr4e-3', 'g2_M8_ub1.2_r1.5_muon_lr1e-3',   # GOAL 2 wave G
+       'g2_M8_ub1.2_r1.5_b2-0.99', 'g2_M8_ub1.2_r1.5_b2-0.95', 'g2_M8_ub1.2_r1.5_wd0.1',   # GOAL 2 wave H
+       'g2_M8_ub1.2_r1.5_muon_wd0.1', 'g2_M8_ub1.2_r1.5_muon_b2-0.95']),
   'ada2': (2, ['r3_K0.5_ub0.5']),   # wave 10: CURV_BOUND 2 (lambda in [1/2, 2]) between fix (1) and ada (4)
 }
 WAVE1 = [(c, 'ada') for c in ARMS['ada'][1][:4]] + [('r3_K0.5', 'fix')]   # trained to 30k in one go
 STAGED = [(c, a) for a in ARMS for c in ARMS[a][1] if (c, a) not in WAVE1]   # (cell, arm), early-stopped
 MAX_STEPS = 30000
 STAGE_VAL = 0.1   # fraction of the validation set behind a stage's NELBO (eval/nelbo_{steps}.json)
+# GOAL 2 stage bars (EXPERIMENT.md): B's stage NELBO + 1% at 6k (+2% horosphere), + 0.5% at 10k. A chain stops past
+# one; the cross-cell half of the 10k rule (within 0.5% of the best GOAL 2 cell) is applied by hand.
+GATE = {'naive': {6000: 1.976, 10000: 1.871}, 'horosphere': {6000: 1.995, 10000: 1.871}}
 
 
 def cfg(cell):
@@ -300,8 +409,12 @@ def knobs(cell, arm):
   else:                 # trunc_exp (or unif): the proposal and the horizon end at ub
     time = (f'TIME_CONVERSION_MODE={c.get("mode", "trunc_exp")} TIME_RANGE_UPPER_BOUND={c["ub"]:g} '
             f'T_MAX={c["ub"]:g}')
-  return (f'FORWARD_TYPE=naive READOUT_PRECISION=float32 EMBED_DIM=48 FACTOR_DIM=3 GAUSS_CURV={c["k"]:g} '
-          f'CURV_BOUND={ARMS[arm][0]} PROPOSAL_RATE={c["rate"]:g} {time} GLOBAL_BATCH=512 SEQ_LEN=256')
+  feat = f' RANDOM_FEATURE_TYPE={c["feat"]}' if c['feat'] else ''
+  feat += ''.join(f' {k}={v}' for k, v in c.get('sphere', {}).items())   # SPHERE_* env of the sphere map (train and eval)
+  feat += f' OPTIM_NAME={c["opt"]}' if c.get('opt') else ''   # configs/config.yaml optim.name (adamw | muon)
+  feat += ''.join(f' {e}={c[k]:g}' for k, e in (('b2', 'OPTIM_BETA2'), ('wd', 'OPTIM_WD')) if k in c)   # optim.beta2 / weight_decay
+  return (f'FORWARD_TYPE={c["fwd"]} READOUT_PRECISION=float32 EMBED_DIM={3 * c["m"]} FACTOR_DIM=3 GAUSS_CURV={c["k"]:g} '
+          f'CURV_BOUND={ARMS[arm][0]} PROPOSAL_RATE={c["rate"]:g} {time} GLOBAL_BATCH=512 SEQ_LEN=256{feat}')
 
 
 def header(s):
@@ -333,14 +446,14 @@ def stage_score(s, cell, arm, seed, steps, ckpt='last.ckpt'):
     ''')
 
 
-def body(s, cell, arm, seed, steps=MAX_STEPS):
+def body(s, cell, arm, seed, steps=MAX_STEPS, head=True):
   """Train to `steps` (resuming from last.ckpt), then the full evals at MAX_STEPS, or at a stage
   (steps < MAX_STEPS) only the exact NELBO on STAGE_VAL of the validation set."""
   tag = tag_of(cell, arm, seed)
   tdir = f'{s["out"]}/{NAME}/{tag}'
   c = cfg(cell)
   ckpt = f'CKPT_PATH={tdir}/checkpoints/last.ckpt OUTPUT_DIR={tdir}/eval DEVICES=1 CACHE_DIR={s["cache"]}'
-  train = header(s) + textwrap.dedent(f'''\
+  train = (header(s) if head else '') + textwrap.dedent(f'''\
     echo "[$(date)] TRAIN {tag} to step {steps}"
     python experiment.py {tdir} {NAME} {tag}
     LR={c['lr']:g} LR_SCHED={c['sched']} LR_DECAY_STEPS={MAX_STEPS} LR_SCHED_FROM={c['sched_from']} LR_HOLD_STEPS={c['hold']} DROPOUT={c['dropout']:g} SEED={seed} {knobs(cell, arm)} LOSS_TYPE=elbo ELBO_NUM_WORDS={c['words']} \\
@@ -348,8 +461,10 @@ def body(s, cell, arm, seed, steps=MAX_STEPS):
       OUTPUT_DIR={tdir} RUN_NAME={tag} WANDB_GROUP={NAME} DEVICES={s['devices']} PER_GPU_BS={s['per_gpu_bs']} \\
       NUM_WORKERS={s['workers']} MAX_STEPS={steps} CKPT_EVERY=1000 KEEP_EVERY=2000 bash scripts/train/tinystories/hbfm.sh
     ''')
+  sync = (f'WANDB_MODE=online python experiments/{NAME}/sweep.py --site desa --wandb-sync --cells {cell} || true\n'
+          if s.get('wandb_sync') else '')   # W&B project NAME: this cell's rows so far, stage NELBOs, finals
   if steps < MAX_STEPS:   # a stage: the early-stopping NELBO only
-    return train + stage_score(s, cell, arm, seed, steps)
+    return train + stage_score(s, cell, arm, seed, steps) + sync
   text = train + textwrap.dedent(f'''\
     echo "[$(date)] EVAL {tag}"
     {knobs(cell, arm)} TOPK_VELOCITY=1 STEPS=180 {ckpt} bash scripts/sample/tinystories/hbfm.sh
@@ -359,17 +474,42 @@ def body(s, cell, arm, seed, steps=MAX_STEPS):
     ''')
   if ARMS[arm][0] > 1:   # lambda per keep-{step}.ckpt -> <cell>/curvature.json
     text += f'python experiments/hbfm_rlf_ada_curv_tinystories_256/curvature_ts.py {tdir}\n'
-  return text + f'echo "[$(date)] DONE {tag}"\n'
+  return text + sync + f'echo "[$(date)] DONE {tag}"\n'
+
+
+def chain(s, cell, arm, seed, steps, var=None):
+  """Several stages in one job: a gcp job claims a fresh A100 VM (its partitions power a node down when its job
+  ends, and A100s are scarce). Each stage resumes from last.ckpt and is skipped once scored (a requeued job goes on
+  where it stopped). Before the next stage the job stops (exit 0) past a GATE, so a chain that starts after a
+  gated stage checks that one first. var=<step>: nelbo_variance of keep-<step>.ckpt once that stage passes."""
+  tdir = f'{s["out"]}/{NAME}/{tag_of(cell, arm, seed)}'
+  bars = GATE[cfg(cell)['fwd']]
+  prev, text = max((k for k in bars if k < steps[0]), default=None), header(s)
+  for k in steps:
+    if prev in bars:
+      text += (f'python -c "import json,sys; sys.exit(json.load(open(\'{tdir}/eval/nelbo_{prev}.json\'))[\'val/nll\'] '
+               f'> {bars[prev]})" || {{ echo "[$(date)] STOP: the step-{prev} NELBO is over {bars[prev]}"; exit 0; }}\n')
+    if var is not None and prev == var:
+      text += (f'[ -f {tdir}/nelbo_variance_keep-{var}.json ] || python -u experiments/{NAME}/nelbo_variance.py {tdir} '
+               f'--ckpt keep-{var}.ckpt --n 512 --draws 8 --ubs "" --words "" || echo "nelbo_variance failed (training goes on)"\n')
+    result = 'nelbo.json' if k >= MAX_STEPS else f'nelbo_{k}.json'
+    text += f'if [ ! -f {tdir}/eval/{result} ]; then\n{body(s, cell, arm, seed, k, head=False)}fi\n'
+    prev = k
+  return text
 
 
 def local(s):
   return s['host'].split('@')[0] == getpass.getuser()
 
 
+def ssh_of(s):
+  return s.get('ssh', f'ssh -o BatchMode=yes -i {KEY}')
+
+
 def run(s, cmd, stdin=None):
   """A shell command at the site's login node (over ssh unless it is this account; a login shell for slurm)."""
   cmd = ['bash', '-lc', cmd] if local(s) else [
-    'ssh', '-o', 'BatchMode=yes', '-i', KEY, s['host'], "bash -lc '" + cmd.replace("'", "'\\''") + "'"]
+    *shlex.split(ssh_of(s)), s['host'], "bash -lc '" + cmd.replace("'", "'\\''") + "'"]
   return subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=120)
 
 
@@ -407,7 +547,9 @@ def wandb_sync(out, cells=None):
   earlier run's rows: both count _step from 0.) The API key comes from <REPO>/.wandb.env."""
   import wandb
   if 'WANDB_API_KEY' not in os.environ:
-    os.environ.update(line.strip().split('=', 1) for line in open(f'{REPO}/.wandb.env') if '=' in line)
+    # the key file sits in the a6000 checkout only (not copied here: this repo's .gitignore does not cover it)
+    env = next(p for p in (f'{REPO}/.wandb.env', f'{SITES["a6000"]["repo"]}/.wandb.env') if os.path.exists(p))
+    os.environ.update(line.strip().split('=', 1) for line in open(env) if '=' in line)
   os.environ.setdefault('WANDB_CONFIG_DIR', f'{SFM_HOME}/cache/wandb')
   os.environ.setdefault('WANDB_CACHE_DIR', f'{SFM_HOME}/cache/wandb')
   for d in sorted(glob.glob(f'{out}/*/wandb')):
@@ -450,7 +592,10 @@ def main():
   ap.add_argument('--site', choices=sorted(SITES))
   ap.add_argument('--arms', default='ada,fix')
   ap.add_argument('--cells', default=None, help='comma list; default every cell of the arm')
-  ap.add_argument('--steps', type=int, default=MAX_STEPS, help='train to this step (< MAX_STEPS = a stage)')
+  ap.add_argument('--steps', default=str(MAX_STEPS),
+                  help='train to this step (< MAX_STEPS = a stage); a comma list = a chain: those stages in one job (gcp)')
+  ap.add_argument('--variance', type=int, default=None,
+                  help='with a chain: nelbo_variance of keep-<step>.ckpt once that stage passes its gate')
   ap.add_argument('--seeds', default='1')
   ap.add_argument('--sync-code', action='store_true')
   ap.add_argument('--pull', action='store_true')
@@ -461,11 +606,13 @@ def main():
                   help='job id: queue the next stage behind its running stage (afterok), so a freed slot is not lost')
   ap.add_argument('--dry-run', action='store_true')
   args = ap.parse_args()
-  ssh = f'ssh -o BatchMode=yes -i {KEY}'
-
   s = SITES[args.site]
+  ssh = ssh_of(s)
+  if args.site in ('desa', 'gcp', 'gcp8', 'gcp4', 'gcp2') and not (args.cells or args.wandb_sync or args.sync_code or args.pull):
+    ap.error(f'--site {args.site} needs --cells')
   remote = f"{s['host']}:{s['repo']}"
-  here = next((f'{x["out"]}/{NAME}' for x in SITES.values() if local(x)), OUT)   # this account's outputs
+  here = (f'{s["into"]}/{NAME}' if 'into' in s   # this account's outputs (a remote site's results pulled there)
+          else next((f'{x["out"]}/{NAME}' for x in SITES.values() if local(x)), OUT))
   if args.sync_code:   # the code only; data, outputs and checkpoints stay where they are
     inc = ' '.join(f"--include='/{p}'" if '*' in p else f"--include='/{p}/***'" for p in CODE)
     os.system(f"rsync -a --exclude='__pycache__/' --include='/experiments/' {inc} --exclude='/*' "
@@ -474,21 +621,24 @@ def main():
   if args.pull:        # results (eval JSONs, hydra configs, logs; no checkpoints) -> local
     # ch2263's stale stubs of the two wave-1 cells trained on desa must not overwrite the real ones
     stale = ' '.join(f"--exclude='/{t}/'" for t in ('r6_K1_curv-ada_seed-1', 'r3_K0.5_curv-fix_seed-1'))
-    os.system(f"rsync -a --exclude='checkpoints' --exclude='wandb/' {stale * (args.site == 'a100')} "
+    wandb = '' if args.site.startswith('gcp') else "--exclude='wandb/'"   # gcp: its offline runs, for --wandb-sync here
+    os.system(f"rsync -a --exclude='checkpoints' {wandb} {stale * (args.site == 'a100')} "
               f"-e '{ssh}' {s['host']}:{s['out']}/{NAME}/ {here}/")
     os.system(f"rsync -a -e '{ssh}' {remote}/experiments/{NAME}/logs/ {EXP}/logs/{args.site}/")
     return
 
   queued = set()   # a cell queued at either site counts
   if not args.dry_run:
-    for site in SITES.values():
+    # this account, plus gcp when submitting there; no ssh to ch2263 (off limits since 2026-11-07)
+    for site in [*filter(local, SITES.values())] + [s] * args.site.startswith('gcp'):
       queued |= set(run(site, f'squeue -h -u {site["host"].split("@")[0]} -o %j').stdout.split())
   logs = f'{s["repo"]}/experiments/{NAME}/logs'
   out = f'{s["out"]}/{NAME}' if local(s) else here
   if args.wandb_sync:
     wandb_sync(out, args.cells and args.cells.split(','))
     return
-  result = 'nelbo.json' if args.steps >= MAX_STEPS else f'nelbo_{args.steps}.json'
+  steps = [int(k) for k in args.steps.split(',')]
+  result = 'nelbo.json' if steps[-1] >= MAX_STEPS else f'nelbo_{steps[-1]}.json'
   for arm in args.arms.split(','):
     for cell in ARMS[arm][1]:
      if args.cells and cell not in args.cells.split(','):
@@ -496,13 +646,15 @@ def main():
      for seed in args.seeds.split(','):
       tag = tag_of(cell, arm, seed)
       if args.score_keep:
-        if local(s) and not os.path.exists(f'{out}/{tag}/checkpoints/keep-{args.steps}.ckpt'):
-          print(f'  skip {tag} (no keep-{args.steps}.ckpt here)')
+        if local(s) and not os.path.exists(f'{out}/{tag}/checkpoints/keep-{steps[0]}.ckpt'):
+          print(f'  skip {tag} (no keep-{steps[0]}.ckpt here)')
           continue
-        jobname, sbatch = f'{JOB}_score_{tag}_{args.steps}', s['sbatch1']
-        text = header(s) + stage_score(s, cell, arm, seed, args.steps, f'keep-{args.steps}.ckpt')
+        jobname, sbatch = f'{JOB}_score_{tag}_{steps[0]}', s['sbatch1']
+        text = header(s) + stage_score(s, cell, arm, seed, steps[0], f'keep-{steps[0]}.ckpt')
       else:
-        jobname, sbatch, text = f'{JOB}_{tag}', s['sbatch'], body(s, cell, arm, seed, args.steps)
+        jobname, sbatch = f'{JOB}_{tag}', s['sbatch']
+        text = (chain(s, cell, arm, seed, steps, args.variance) if len(steps) > 1
+                else body(s, cell, arm, seed, steps[0]))
       if os.path.exists(f'{out}/{tag}/eval/{result}') or (jobname in queued and not args.after):
         print(f'  skip {tag}')
         continue

@@ -192,4 +192,11 @@ multirun/
 experiments/*/logs/
 outputs_old/
 **.env
-**/data/
+data/
+
+deployment/gcp/hyperdlm-storage-hdd/
+deployment/gcp/hyperdlm-storage-ssd/
+deployment/gcp/ml-slurm-hyperdlm/
+deployment/gcp_vm/loo-a100x4
+
+!configs/data/

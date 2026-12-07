@@ -1,5 +1,7 @@
 import itertools
 import math
+import re
+import time
 
 from dataclass_patch import dataclass
 
@@ -15,6 +17,9 @@ import models.candi_dit
 import noise_schedules
 import samplers
 import utils
+from optims.muon_adamw import MuonAdamW
+
+LOGGER = utils.get_logger(__name__)
 
 
 @dataclass
@@ -364,7 +369,29 @@ class TrainerBase(L.LightningModule):
       return
     self.backbone = torch.compile(self.backbone, mode=default)
 
+  def _warmup_dataset_cache(self):
+    """Read the train dataset's Arrow files once so training reads them from the page cache.
+
+    Same as `cat <cache_dir>/<dataset>.dat/*.arrow > /dev/null` at job start: on a cold
+    network filesystem (e.g. GCP Filestore) the first epoch's random reads are otherwise slow.
+    Local rank 0 reads (the page cache is shared per node); the other ranks wait.
+    """
+    files = sorted({f['filename']
+                    for dl in self.trainer.fit_loop._combined_loader.flattened
+                    for f in getattr(dl.dataset, 'cache_files', [])})
+    if self.trainer.local_rank == 0:
+      start, n_bytes, buf = time.time(), 0, bytearray(64 << 20)
+      for path in files:
+        with open(path, 'rb', buffering=0) as f:
+          while n := f.readinto(buf):
+            n_bytes += n
+      LOGGER.info(f'Warmed {len(files)} dataset files ({n_bytes / 2**30:.2f} GiB) '
+                  f'in {time.time() - start:.1f}s')
+    self.trainer.strategy.barrier()
+
   def on_train_start(self):
+    if getattr(self.config.loader, 'warmup_cache', False):
+      self._warmup_dataset_cache()
     if self.ema:
       self.ema.move_shadow_params_to_device(self.device)
     # Adapted from:
@@ -519,13 +546,34 @@ class TrainerBase(L.LightningModule):
     self._train_mode()
 
   def configure_optimizers(self):
-    optimizer = torch.optim.AdamW(
+    # the 2D weights inside the transformer blocks: Muon's set, and AdamW's weight-decay set (the embeddings, the
+    # input and output layers, the time embedding, norms, biases and the noise schedule are not decayed)
+    hidden = {id(p) for n, p in self.backbone.named_parameters()
+              if p.ndim == 2 and re.search(r'(^|\.)blocks\.\d+\.', n)}
+    if self.config.optim.name == 'muon':
+      # Muon on the hidden matrices; AdamW on the rest
+      params = list(self._get_parameters())
+      optimizer = MuonAdamW(
+        [p for p in params if id(p) in hidden],
+        [p for p in params if id(p) not in hidden],
+        lr=self.config.optim.lr,
+        betas=(self.config.optim.beta1,
+               self.config.optim.beta2),
+        eps=self.config.optim.eps,
+        weight_decay=self.config.optim.weight_decay,
+        momentum=self.config.optim.get('muon_momentum', 0.95))
+      LOGGER.info(f'Muon on {len(optimizer.param_groups[0]["params"])} matrices, '
+                  f'AdamW on {len(optimizer.param_groups[1]["params"])} other tensors')
+    elif self.config.optim.name == 'adamw':
+      optimizer = torch.optim.AdamW(
       self._get_parameters(),
       lr=self.config.optim.lr,
       betas=(self.config.optim.beta1,
              self.config.optim.beta2),
       eps=self.config.optim.eps,
       weight_decay=self.config.optim.weight_decay)
+    else:
+      raise ValueError(f"{self.config.optim} is not supported.")
 
     scheduler = hydra.utils.instantiate(
       self.config.lr_scheduler, optimizer=optimizer)

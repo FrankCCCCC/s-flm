@@ -495,3 +495,103 @@ position and in every sequence** (`visualization/curvature_per_position.py`, fig
   ub 1 at 6k (r1.5_K0.25_ub1: κ −0.25, ub 1; rate 1.5 vs 3) has `val/loss_std` 1.164 vs ada's 0.611, and the
   fix K sweep at equal K · ub (K −1 / −0.5 / −0.25) gives 1.157 / 1.162 / 1.164, so a flatter κ by itself does
   not lower it either. The difference is in the trained model, not in where κ ends up; not yet explained.
+
+---
+
+# GOAL 2 (final, 2026-11-12): beat MDLM's 1.5821
+
+**Not reached.** Best full-validation NELBO at 30k: **1.6513** (g2_M8_ub1.2_r1.5_muon), tied by Muon at M 4
+(g2_M4_ub2_r0.9_muon, 1.6514). That is −1.89% vs GOAL 1's 1.6832, +4.37% vs MDLM (1.5821) and +1.02% vs DUO (1.6346).
+Every knob `setup.md` lists was swept, plus the user's additions (horizon / curvature / rate per M, AdamW β2 and weight
+decay, Muon, EMA). No single knob gains more than 1.25% at 30k, and the gains do not stack: Muon + β2 0.95 and Muon + weight
+decay are both worse than Muon alone. **MDLM's 1.5821 is out of reach with `setup.md`'s knobs at 30k steps.**
+Design, gates and the full log: `EXPERIMENT.md`, `status.md`. W&B: https://wandb.ai/syctw/hbfm_elbo_tinystories_256.
+
+## Final recipe (1.6513)
+
+(H³)⁸ (`EMBED_DIM=24`), naive float32 readout, coordinate input features, `trunc_exp` ub 1.2 with rate 1.5
+(rate · ub = 1.8), fix arm (`CURV_BOUND=1`), K −0.5, `ELBO_NUM_WORDS=64`, GPT-2 XL embedding, dropout 0, **Muon** on
+the blocks' 2D weights (AdamW β 0.9 / 0.999 for embeddings, readout and norms), weight decay 0, peak LR 2e-3 held to
+20k then cosine to 0 at 30k, EMA 0.9999. GenPPL 10.80 at entropy 3.99. M 4 at ub 2.0, rate 0.9 ties it (1.6514,
+GenPPL 9.94 at 3.91) with a 13% lower between-sequence std.
+
+## Scores
+
+Exact NELBO (nats/token). Stage scores (6k / 10k) use the same random 10% of validation; 30k scores use the full
+validation set. Seed noise (GOAL 1): 0.22% per run, 0.32% for a difference. Early stopping: in-job bars at 6k (1.976)
+and 10k (1.871), plus a hand rule at 10k: within 0.5% of the best 10k so far.
+
+| cell | 6k | 10k | 30k (full val.) |
+|---|---:|---:|---:|
+| B = GOAL 1 best, (H³)¹⁶ ub 0.6 rate 3 | 1.956 | 1.862 | 1.6832 |
+| M 8 ub 1.2 rate 1.5 | 1.9606 | 1.8561 | 1.6706 |
+| M 4 ub 2.0 rate 0.9 | 1.9585 | 1.8566 | 1.6723 |
+| M 4 ub 1.7 rate 1.06 (recon.-matched horizon) | 1.9453 | 1.8529 | 1.6811 |
+| M 8 ub 1.0 rate 1.8 | 1.9541 | 1.8611 | 1.6785 |
+| M 16 sphere map | 1.9402 / 1.9462 (2 seeds) | 1.8508 / 1.8510 | 1.6765 / 1.6857 (mean 1.6811) |
+| **M 8 ub 1.2, Muon** | 1.9233 | 1.8247 | **1.6513** |
+| **M 4 ub 2.0, Muon** | 1.9200 | 1.8147 | **1.6514** |
+| M 16 sphere, Muon | 1.9312 | 1.8333 | 1.6672 |
+| M 8 ub 1.2, Muon, LR 4e-3 | 1.9167 | 1.8346 (stopped) | |
+| M 8 ub 1.2, Muon + β2 0.95 | 1.9256 | 1.8336 (stopped) | |
+| M 8 ub 1.2, Muon + weight decay 0.1 | 1.9341 | stopped | |
+| M 8 ub 1.2, AdamW β2 0.95 | 1.9418 | 1.8421 (stopped) | |
+| M 8 ub 1.2, AdamW β2 0.99 | 1.9524 | stopped | |
+| M 8 ub 1.2, AdamW weight decay 0.1 | 1.9759 | stopped | |
+
+Stopped at 6k (past the bar or dominated): M 2 (2.0187), M 32 (best 1.9892; rate 14 2.1552, K −0.25 2.1544),
+horosphere at M 16 (+0.61% / +0.39% vs B at 6k / 10k), fitted proposal rates (rate · ub 3.6-5.0: +3-8%), sphere degree 6
+and boundary-phase channels. Full stage tables: `EXPERIMENT.md`.
+
+## Answers
+
+1. **More or fewer product components? Fewer than GOAL 1's 16: M 4-8 best.** At 30k, M 4 and M 8 tie under AdamW
+   (1.6723 / 1.6706) and under Muon (1.6514 / 1.6513), and beat M 16 (B, 1.6832) by ~0.7%. At 6k, M 2 (2.0187) and
+   M 32 (best 1.9892) fail. Each M needs its own horizon: the clock M · ub sets the split between the recon. CE at the
+   horizon and the path-KL, and 1.2× the recon.-matched horizon wins at 30k (M 8: ub 1.2 vs 1.0, −0.47%; M 4: ub 2.0
+   vs 1.7, −0.52%, although ub 1.7 led at 6k and 10k).
+   - Expectation vs variance: at 6k, at the matched horizon, the estimator std is flat in M (0.227-0.235 for M 4-32),
+     so M moves the expectation. By 30k smaller M also lowers the variance at the same NELBO: M 4 vs M 8 estimator std
+     0.215 vs 0.233 (−8%) and between-sequence std 1.086 vs 1.251 (−13%), on the first 512 sequences.
+2. **Does forward_type = horosphere help? No.** M 16: 6k +0.61% and 10k +0.39% vs B, +0.71% vs the best 10k (stopped).
+   Its readout at the horizon is better (recon. CE −0.021) but the path-KL is worse by more (+0.036). Estimator std
+   0.239 vs 0.233: no variance gain. It also trains ~2.4× slower.
+3. **Does a proper random feature help? Faster early, no better at 30k.** Sphere (harmonic) map at M 16: 10k
+   1.8508 / 1.8510 (2 seeds) vs B's 1.862 (−0.6%), but at 30k the two seeds score 1.6765 / 1.6857, mean 1.6811 vs
+   B's 1.6832 (−0.12%, a tie). At M 8 it ties the coordinates already at 6k (1.9571 vs 1.9606). Degree 6 and the
+   boundary-phase radial channels are no better. It lowers the path-KL at 6k and leaves the variance alone
+   (estimator std +0.8%, between-sequence std −1.0%). Under Muon the M 16 sphere cell (1.6672) also stays behind the M 8
+   coordinates (1.6513, +0.96%).
+   - So: M moves the expectation and (at small M) the between-sequence spread; forward_type and the random feature
+     move only the expectation. Only M (smaller, at 30k) lowers the estimator std of the NELBO.
+4. **Proposal rate: keep rate · ub = 1.8.** Fitting the proposal to the path-KL's front-loading (rate · ub 3.6-5.0)
+   cuts the per-batch spread 38-55% but raises the NELBO 3-8% at 6k (M 8 +7.8%, M 4 +3.0%, M 32 +7.8%). Lower
+   gradient variance does not buy a lower NELBO here.
+5. **Optimizer (user's addition): Muon is the only knob past 1% at 30k.** vs AdamW at 6k / 10k / 30k: M 8 −1.90% /
+   −1.69% / −1.16%; M 4 −1.97% / −2.25% / −1.25%; M 16 sphere −0.62% / −0.95% / −0.83%. It lowers the expectation,
+   not the estimator std (M 8 0.231 vs 0.233, M 4 0.215 vs 0.215 at 30k). At 30k, on the first 512 sequences, M 8's
+   gain is all in the recon. CE at the horizon (0.211 → 0.197; path-KL 1.373 → 1.371); M 4's splits evenly (recon.
+   0.201 → 0.191, path-KL 1.382 → 1.373). Peak LR 2e-3 is best (4e-3 ties at 6k, +0.54% at 10k; 1e-3
+   +1.7% at 6k). Muon M 4's 10k lead over Muon M 8 (−0.55%) is gone at 30k.
+6. **AdamW knobs (user's addition; EDM2, 2312.02696): β2 helps, less than Muon; weight decay hurts.** M 8 vs AdamW
+   at 6k: β2 0.99 −0.42%, β2 0.95 −0.96% (both NELBO terms, variance unchanged), 10k −0.75% (1.5% behind Muon M 4,
+   stopped). Weight decay 0.1 on the blocks' matrices: +0.78% (under Muon +0.56%). Under Muon, β2 0.95 ties at 6k
+   (+0.11%) and hurts at 10k (+0.49%): it reaches only Muon's AdamW group, so β2's gain is a gain on the blocks'
+   matrices, which Muon already takes.
+7. **EMA (EDM2, 2312.02696): not a lever at 30k.** M 8, raw vs EMA weights: 10k 1.9516 vs 1.8561 (the EMA is worth
+   5% at peak LR), 30k 1.6881 vs 1.6907 (raw −0.16%). The WSD decay already averages.
+
+Also not levers (GOAL 1, re-checked where M changed): `ELBO_NUM_WORDS` 256 (−0.06%, 22% slower), BERT vs GPT-2
+embedding (a tie), `unif` proposal (+3.8%), `exp` (infinite horizon, +19% at 30k), adaptive curvature (+2-4%), and the
+curvature radius at a fixed unit clock (M 32: K −0.25 vs −0.5, 2.1544 vs 2.1552 at 6k).
+
+## Why the gap stays
+
+- The 30k NELBO is mostly path-KL: 1.37 of 1.57 on the first 512 validation sequences (87%), for AdamW and Muon alike.
+  Closing 4.4% needs the total to fall by ~0.07 nats; the best optimizer change moved the 30k path-KL by at most 0.010
+  (Muon at M 4; 0.002 at M 8).
+- Early gains shrink by 30k. The 30k gain is about two-thirds of the 10k gain or less (Muon M 8 69%, Muon M 4 56%,
+  Muon M 16 sphere 87%, sphere 0-20%). The horizon that wins at 30k was behind at 6k for both M 4 and M 8 (and at 10k for M 4). Stage scores
+  rank knobs only roughly; the 30k score decides.
+- Gains do not add: Muon gains the same at M 4 and M 8 (so they still tie), and Muon + β2 0.95 / Muon + weight decay
+  lose to Muon alone.

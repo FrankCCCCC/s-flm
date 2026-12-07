@@ -20,6 +20,9 @@ import transformers
 
 import sudoku_generator
 import utils
+from databench.countdown.loader import get_countdown_dataset, get_countdown_test_dataset
+from databench.human_eval.loader import get_humaneval_dataset
+from databench.opencoder.loader import get_code_heldout_dataset, get_code_sft_dataset
 
 LOGGER = utils.get_logger(__name__)
 
@@ -750,6 +753,18 @@ def get_dataset(config, tokenizer, mode):
     dataset = get_sudoku_dataset(config, tokenizer)
   elif dataset_name == 'gsm8k_test':
     return get_gsm8k_test_dataset(config, tokenizer)
+  elif dataset_name == 'countdown':
+    dataset = get_countdown_dataset(config, tokenizer)
+  elif dataset_name == 'countdown_test':
+    return get_countdown_test_dataset(config, tokenizer)
+  elif dataset_name == 'countdown_heldout':
+    return get_countdown_test_dataset(config, tokenizer, heldout=True)
+  elif dataset_name == 'humaneval':
+    return get_humaneval_dataset(config, tokenizer)
+  elif dataset_name == 'opencoder':
+    dataset = get_code_sft_dataset(config, tokenizer)
+  elif dataset_name == 'opencoder_heldout':
+    return get_code_heldout_dataset(config, tokenizer)
   elif dataset_name == 'openwebtext-train':
     dataset = datasets.load_dataset(
       'jdeschena/openwebtext',
@@ -820,7 +835,8 @@ def get_dataset(config, tokenizer, mode):
     data = dataset
   else:
     data = dataset[hf_split]
-    if dataset_name in ('synthetic', 'tiny_gsm', 'sudoku'):
+    if dataset_name in ('synthetic', 'tiny_gsm', 'sudoku', 'countdown',
+                        'opencoder'):
       # already tokenized
       return data.with_format('torch')
 

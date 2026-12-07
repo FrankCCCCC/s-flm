@@ -59,6 +59,7 @@ STYLE = {'mdlm': ('MDLM', '#1f77b4'), 'duo': ('DUO', '#ff7f0e'),
          'eflm': ('EFLM (exact vel.)', '#bcbd22'),
          'eflm-k1': ('EFLM (k=1 vel.)', '#8c564b'),
          'eflm-sde': ('EFLM (SDE eta*, exact vel.)', '#e377c2'),
+         'hbfm': ('HBFM (exact vel.)', '#000000'),   # --extra cells; tab10 is used up
          'hbfm-ada': ('HBFM adaptive curv. (exact vel.)', '#d62728'),
          'hbfm-fix': ('HBFM fixed curv. (exact vel.)', '#17becf'),
          'hbfm-ada-k1': ('HBFM adaptive curv. (k=1 vel.)', '#d62728'),
@@ -307,6 +308,9 @@ def main():
                  help='EFLM SDE x T cells (experiments/eflm_sde_temp)')
   p.add_argument('--eflm-sde-eta', nargs='+', default=[],
                  help='chosen eta per NFE, e.g. 32:4 64:16 128:32')
+  p.add_argument('--extra', nargs='+', default=[],
+                 help='more frontier dirs with their own LR, DIR:LR (e.g. the HBFM '
+                 'cells, outputs/claude_test_hbfm_frontier:3e-4)')
   p.add_argument('--eflm-dir', default='outputs/eflm_sde',
                  help="EFLM cells (experiments/eflm_sde); '' to disable")
   p.add_argument('--hbfm-dir', default='',
@@ -326,6 +330,9 @@ def main():
   assert cells, f'no frontier samples_genppl.json under {args.dir}'
   if args.eflm_dir:
     cells += load_eflm(args.eflm_dir)
+  for spec in args.extra:
+    d, lr = spec.rsplit(':', 1)
+    cells += load(d, lr)
   if args.eflm_sde_dir:
     cells += load_eflm_sde(args.eflm_sde_dir,
                            {int(k): float(v) for k, v in

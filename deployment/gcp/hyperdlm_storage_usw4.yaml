@@ -1,0 +1,65 @@
+# us-west4 additions for the Slurm cluster in ml_slurm_hyperdlm.yaml: a subnet + Cloud NAT in the hyperdlm-net
+# network (which hyperdlm_storage_hdd.yaml owns) for the a100_40g_x8_usw4 nodeset, and a 1 TiB Basic HDD
+# Filestore in us-west4-b that the cluster mounts at /usw4 (data and checkpoints next to the us-west4 GPUs;
+# /home stays in us-central1). Deploy it once with gcp_storage_deploy_usw4.sh: after gcp_storage_deploy_hdd.sh
+# (the network must exist) and before gcp_slurm_deploy.sh (which looks up its IP).
+#
+# Only `gcluster destroy hyperdlm-storage-usw4` deletes it, and that deletes every file on /usw4: Filestore
+# deletion protection is not available on the Basic tiers. Destroy the cluster first (it uses the subnet and
+# mounts the share).
+
+blueprint_name: hyperdlm-storage-usw4
+
+vars:
+  project_id: hyper-dlm
+  deployment_name: hyperdlm-storage-usw4
+  region: us-west4
+  zone: us-west4-b   # the a100_40g_x8_usw4 nodeset's zone (the only us-west4 zone with a2-highgpu-8g)
+
+deployment_groups:
+- group: primary
+  modules:
+  # the existing network, found through its us-central1 subnet
+  - id: network
+    source: modules/network/pre-existing-vpc
+    settings:
+      network_name: hyperdlm-net
+      subnetwork_name: hyperdlm-primary-subnet
+      region: us-central1
+
+  # fixed name: ml_slurm_hyperdlm.yaml attaches to it with pre-existing-vpc. 10.0.1.0/24 lies inside the
+  # allow-internal firewall rule (10.0.0.0/9) and clear of hyperdlm-primary-subnet (10.0.0.0/24) and the
+  # PSA range (10.76.0.0/16). The same Terraform modules and versions the toolkit's vpc module uses.
+  - id: usw4_subnet
+    source: github.com/terraform-google-modules/terraform-google-network//modules/subnets?ref=v18.3.1&depth=1
+    settings:
+      network_name: hyperdlm-net
+      subnets:
+      - subnet_name: hyperdlm-usw4-subnet
+        subnet_ip: 10.0.1.0/24
+        subnet_region: us-west4
+        subnet_private_access: "true"   # Google APIs (GCS, Logging) without external IPs
+        description: us-west4 subnetwork in hyperdlm-net (hyperdlm_storage_usw4.yaml)
+
+  # internet for the us-west4 nodes, as cloud-nat-us-central1 gives the us-central1 ones (HF Hub, W&B).
+  # AUTO_ONLY: no static IPs to reserve; Google allocates NAT IPs while VMs use them.
+  - id: usw4_nat
+    source: github.com/terraform-google-modules/terraform-google-cloud-router?ref=v9.1.0&depth=1
+    settings:
+      name: hyperdlm-usw4-router
+      network: hyperdlm-net
+      nats:
+      - name: cloud-nat-us-west4
+        nat_ip_allocate_option: AUTO_ONLY
+        source_subnetwork_ip_ranges_to_nat: ALL_SUBNETWORKS_ALL_IP_RANGES
+
+  - id: usw4fs
+    source: modules/file-system/filestore
+    use: [network]
+    settings:
+      name: hyperdlm-usw4-hdd   # fixed name, to look up its IP; the share is the default `nfsshare`
+      local_mount: /usw4
+      size_gb: 1024             # 1 TiB, the Basic HDD minimum
+      filestore_tier: BASIC_HDD
+      connect_mode: PRIVATE_SERVICE_ACCESS
+      reserved_ip_range: psconnect-hyperdlm-net   # the PSA range hyperdlm_storage_hdd.yaml created

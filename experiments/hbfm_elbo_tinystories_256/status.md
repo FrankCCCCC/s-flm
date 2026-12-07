@@ -11,6 +11,238 @@ the user asks.
 
 **Finished 2026-11-06.** No jobs are left at either site. Best 1.6832 (wave 42); `RESULTS.md` has the final recipe.
 
+## GOAL 2 (started 2026-11-09): beat MDLM's 1.5821
+
+Goal (user, `/goal`): read Agent.md and setup.md, conduct GOAL 2 asap: tune M (H³ factors), forward_type and the
+random feature map (then K, CURV_BOUND, ub, rate, mode, S, embedding) for the lowest validation NELBO, below MDLM.
+User 2026-11-09: never ch2263; use desa first and GCP (paid) as the overflow. Design and gate: EXPERIMENT.md "GOAL 2".
+
+- Runs from THIS checkout (`sweep.py --site desa|gcp --cells ...`); outputs in `s-flm/outputs/hbfm_elbo_tinystories_256/`
+  (GCP results land there with `sweep.py --site gcp --pull`). GOAL 1's cells stay in `sfm_home/outputs`.
+- Smoke 194641 (1 A5000, 40 steps at batch 16 + NELBO on 4 batches): all five configs pass. Speed at micro-batch 16:
+  naive 1.0–1.5 it/s, horosphere 0.33 it/s (~3.3x slower; peak 19.8 GB). Logs: session scratchpad `g2smoke/`.
+- Wave A, 6k stage (desa, 4 GPUs each): g2_M32_ub0.6 194643 (running 13:58), g2_M32_ub0.3_r6 194644,
+  g2_M8_ub1.2_r1.5 194645, g2_M16_horo 194647 (pending). g2_M16_sphere runs on GCP (job 2; desa 194646 cancelled
+  before it ran). Horosphere stays on desa: its readout is FP32 without tensor cores, where an A100 is slower than an A6000/A5000.
+- 10k→30k chains queued afterok behind each 6k (17:05; replace the 10k-only jobs 195824–195827, so a cell keeps its
+  4 contested desa GPUs from 6k to 30k): M32_ub0.6 209265, M32_ub0.3_r6 209269, M8_ub1.2_r1.5 209272, horo 209275.
+  Each exits by itself past the 6k bar (1.976, horo 1.995) or B's 10k bar (1.871); cancel by hand when a 10k is
+  > 0.5% behind the best GOAL 2 cell. Variance of B at 6k: 195612
+  (dev checkout, `nelbo_variance.sbatch`, 512 seq x 8 draws).
+- 18:36 g2_M8_ub1.2_r1.5 6k = 1.9606 (B 1.956: +0.24%, a tie) → passes; 209272 went straight on to 10k on the
+  same 4 A6000s (its in-job bar check passed). Variance of its keep-6000: 196031 (done, EXPERIMENT.md).
+- 21:46 g2_M8_ub1.2_r1.5 10k = 1.8561 (B 1.862: −0.32%, best GOAL 2 10k) → 209272 went on to 30k by itself.
+  g2_M32_ub0.3_r6 6k = 1.9892 (+1.70%) → its chain 209269 stopped by itself (2 s). Variance 196030 running.
+- 21:56 g2_M32_ub0.6 6k = 2.0794 (+6.31%, val/loss_std 2.09) → 209265 stopped by itself. Variance 196028 running.
+- 22:05 wave B on the 8 freed A5000s (kuleshov-03), one job per cell from 0 to 30k with in-job bars and the 6k
+  variance: g2_M4_ub2.4_r0.75 226678, g2_M8_ub1_r1.8 226680.
+- 01:05 Nov 10 g2_M16_sphere 6k = 1.9402 (−0.81% vs B, best 6k so far) → GCP job 9 got an A100 within 2 min and
+  went on (variance of keep-6000, then 10k). Pulled to outputs/.
+- 01:15 wave C on GCP: g2_M8_ub1.2_r1.5_sphere = job 10 (`--steps 6000,10000,30000`: 0 → 30k in one job, in-job bars).
+  Running at 01:17.
+- 01:20 g2_M16_horo 6k = 1.9679 (+0.61% vs B; bar 1.995) → chain 209275 went on to 10k; variance 196032 done
+  01:32 (EXPERIMENT.md: +0.81% in expectation, the same variance).
+- 02:08 g2_M4_ub2.4_r0.75 6k = 1.9916 (+1.82%) → 226678 stopped by itself (before its variance step). Variance of
+  its keep-6000 submitted separately: 248226 (`nelbo_variance.sbatch`, REPO=s-flm) for the M question; done 02:15
+  (EXPERIMENT.md: estimator std flat in M, between-sequence std falls with fewer factors).
+- 02:33 g2_M8_ub1_r1.8 6k = 1.9541 (−0.10% vs B; −0.33% vs M8 ub 1.2) → 226680 runs its variance, then 10k.
+- 02:40 desa: g2_M8_ub1_r1.8_sphere = 250935 (0 → 30k chain, 4 GPUs; the A5000s M4 freed). Running.
+- 02:40 g2_M8_ub1_r1.8 variance: B's recon. CE, −0.46% NELBO, −9.6% estimator std, −15% between-seq std.
+- 02:45 wave D on GCP: g2_M4_ub1.7_r1.06 job 13, g2_M32_ub0.36_r5 job 14 (recon.-matched horizons, chains with
+  --variance 6000).
+- 02:45 g2_M16_sphere variance (GCP job 9, before its 10k stage): −0.71% NELBO, all path-KL; variance unchanged.
+- 05:45 g2_M8_ub1_r1.8 10k = 1.8611 (−0.05% vs B; +0.27% vs M8 ub 1.2, within 0.5%) → 226680 on to 30k.
+  GCP auth expired (gcloud reauthentication needed): GCP jobs keep running, but no view / pull until the user logs in.
+- 07:28 g2_M8_ub1_r1.8_sphere 6k = 1.9592 (+0.26% vs M8 ub1 coords, +0.98% vs M16 sphere) → 250935 cancelled
+  (sphere-variant rule). Its 4 A5000s: g2_M16_sphere seed 2 = 290790 (0 → 30k chain, --variance 6000).
+- 08:58 g2_M16_horo 10k = 1.8693 (+0.39% vs B, +0.71% vs M8 ub1.2's 1.8561: past the 0.5% rule) → 209275 cancelled
+  (its in-job bar 1.871 would have let it on to 30k at ~3x the compute). GCP still needs `gcloud auth login`.
+- 13:12 g2_M8_ub1.2_r1.5 reached 30k: GenPPL 9.04 at entropy 3.90 (B: 13.21 at 3.77); full-val NELBO still evaluating.
+- 13:30 user re-logged in to GCP. g2_M16_sphere 10k = 1.8508 (−0.60% vs B, best 10k; job 9 on to 30k).
+  g2_M4_ub1.7_r1.06 6k = 1.9453 (−0.55%; variance: 1.8335, est. std −10.5%, between-seq std −27% vs B) → on to 10k.
+  Cancelled by the sphere-variant rule (bar 1.9499): M8 ub1.2 sphere 1.9571 (job 10), L6 1.9510 (job 12), phase
+  1.9606 (job 11). M32 ub0.36 (job 14) at ~4.4k steps (1.84 it/s), 6k ~17:30.
+- 13:45 wave E on the 4 A6000s horo freed: g2_M2_ub2.8_r0.64 = 318925 (0 → 30k chain, --variance 6000). GCP pull done.
+- 13:35 **g2_M8_ub1.2_r1.5 30k = 1.6706 (full val.; −0.75% vs B 1.6832; MDLM 1.5821 still −5.6% away)**; 209272 DONE,
+  W&B synced in-job. g2_M16_sphere seed 2 6k = 1.9462 (seed 1 1.9402; mean −0.65% vs B) → on to 10k.
+- 13:50 its 4 A6000s: g2_M4_ub2_r0.9 = 319128 (M 4 at 1.2x its matched ub, the M 8 ub 1.2 ratio; 0 → 30k chain).
+- 13:55 user: "tune the time horizon, curv, and time_exp to fit the growing M" → wave F (EXPERIMENT.md): path-KL
+  profiles of M 4/8/16/32 keep-6000 (319281-4, 1 GPU each) to set the rate per M; g2_M32_K0.25_ub0.72_r2.5 = 319290
+  (queued; R test at M 32's unit clock). Sphere seed 2 variance: 1.8466 (−0.17% vs B; seed 1 −0.71%).
+- 14:15 profiles done (B's from the dev checkout, 319304; the s-flm REPO fails on its `model.hyla_dim`): fitted
+  rate · ub = 3.6 / 4.3-4.8 / 5.0 / 4.9 for M 4 / 8 / 16 / 32 vs 1.8 used. 319290 cancelled (old shape). Fitted-rate
+  cells: GCP job 15 g2_M8_ub1.2_r4, job 16 g2_M4_ub1.7_r2.1 (VMs in 30 s); desa 319639 g2_M32_ub0.36_r14,
+  319640 g2_M32_K0.25_ub0.72_r7 (queued for the next free 4 GPUs).
+- 14:25 user: "you might also try MUON optimizer" → wave G. Code: trainer_base.py `MuonAdamW` + `configure_optimizers`
+  branch, configs/config.yaml `optim.name: ${oc.env:OPTIM_NAME,adamw}` (default unchanged). Unit checks pass
+  (319719); GPU smoke 319726 passes (Muon 60 matrices / AdamW 72 tensors, resume restores, same speed).
+- 14:40 trainer_base.py + configs/config.yaml rsynced to GCP (md5 match; nothing else synced). g2_M8_ub1.2_r1.5_muon =
+  GCP job 17 (0 → 30k chain, --variance 6000; VM in < 1 min).
+- 15:00 **user: "stop the GCP job and migrate the checkpoint and all results to desa nfs disk"** → GCP jobs 9, 13, 14,
+  15, 16, 17 cancelled (nothing of this experiment left on GCP). State at the stop (last checkpoint): g2_M16_sphere
+  13k (10k 1.8508), g2_M4_ub1.7_r1.06 9k (6k 1.9453; no 10k), g2_M32_ub0.36_r5 5k (no 6k), jobs 15/16/17 (47/47/16 min
+  in) none. Migration = desa CPU job 320221 (results + logs first, then one rsync per cell for the 81 GB of checkpoints of
+  the 6 GCP cells, `--partial`; script: session scratchpad `migrate/`). The three cells without a checkpoint restart
+  from 0 on desa: Muon 320235, M8 r4 320236, M4 r2.1 320238; the M32 cells 319639/40 got nice 500 to queue behind them.
+- 15:20 migration done (320221: results + logs 15:05, checkpoints 15:05–15:19, ~100 MB/s over 6 streams) and verified:
+  the 40 checkpoint files (85.8 GB; names + sizes) and the 6 last.ckpt md5s are identical on GCP and desa. GCP logs
+  are in `logs/gcp/`. The GCP copies are still on the GCP Filestore (not deleted).
+- 17:30–17:45 desa: g2_M2 6k 2.0187 (fail, stopped); g2_M4_ub2 6k 1.9585 (pass → 10k); sphere seed 2 10k 1.8510
+  (seed 1 1.8508; pass → 30k in 290790). Muon 320235 started ~17:30.
+- 19:40 the three migrated GCP cells resume on desa from their last.ckpt (GCP 1 GPU × 32 × accum 16 = desa 4 × 16 × 8 =
+  global batch 512): g2_M4_ub1.7_r1.06 9k → 10k → 30k (329719), g2_M32_ub0.36_r5 5k → 6k → (329720), g2_M16_sphere
+  seed 1 13k → 30k (329721). Queue order by nice: 329719, 329720, 320236, 320238 (nice 20), 329721 (nice 40), 319639/40 (500).
+  Watcher g2watch.py no longer polls GCP.
+- 19:45 **user: "I've launched a VM called hyper-dlm under "leave-one-out" project, use it to run experiments"** →
+  `hyper-dlm` = a2-highgpu-2g (2 × A100 SXM4 40 GB, 24 vCPU, 167 GB RAM, 1 TB disk), us-central1-f, public IP
+  34.44.48.243, Debian 13. Set up: NVIDIA driver 620.70 (NVIDIA's debian13 repo, `nvidia-open`; script in the session
+  scratchpad `vm_driver.sh`), persistence mode on; desa's paths mirrored under /share/desa/nfs02/sc3379 (sfm env,
+  hf_cache gpt2 / gpt2-xl / gpt2-large / TinyStories, the two tinystories wrapped caches, the code) by desa CPU job
+  329941 (scratchpad `vm/vm_sync.sbatch`). sweep.py site `vm`: ssh with ~/.ssh/google_compute_engine (user sc3379),
+  no Slurm → jobs are queued as files in `~/q/pending/<ms>_<jobname>.sh`; `~/q/worker.sh <gpu>` (one per GPU, setsid)
+  runs the oldest, logs to the job's `#LOG` path, history in `~/q/workers.txt`. 1 GPU × micro-batch 32 per cell
+  (accumulation 16, global batch 512, as GCP). Results come back with `sweep.py --site vm --pull` (with wandb/), then
+  `--site desa --wandb-sync` (no W&B key on the VM).
+- 19:55 **user: "I will shut down the GCP VM, stop using it"** → copy job 329941 cancelled mid-copy, nothing was queued or
+  run on the VM, the `vm` site was taken out of sweep.py again (back to md5 54863022…). GOAL 2 runs on desa only.
+- 20:40–22:11 desa: M4 ub2 10k 1.8566 (pass → 30k); M8 ub1.0 30k 1.6785 (full val.; ub 1.2 1.6706 stays best);
+  M4 ub1.7 10k 1.8705 (+1.06% vs 1.8508: cancelled 00:50 Nov 11, 329719); **Muon M8 ub1.2 6k 1.9233 (−1.90% vs AdamW)**.
+- 00:50 Nov 11: Muon on the two other leading cells, g2_M16_sphere_muon 339447 and g2_M4_ub2_r0.9_muon 339448, head of
+  the desa queue (320236/320238 nice 30 behind them).
+- 00:45 Nov 11 **user: "I am deploying the slurm in "leave-one-out" project, keep checking the state, use it when it is
+  ready"** (+ "You might check deployment/gcp to know more details"). deployment/gcp: cluster ml-slurm-hyperdlm in
+  leave-one-out us-central1 (zones a/b/c/f), Packer image building (packer-a4a622, 00:44), Filestore hyperdlm-home-hdd
+  READY (10.32.82.2); no login VM: mlslurmhyp-controller is the login node. Poller: scratchpad `loo/wait_ready.sh`.
+- 01:06 GCP image ml-slurm-20261111t054551z READY; cluster group not started yet (01:28). 01:25 **Muon 10k 1.8247**
+  (−1.69% vs AdamW; best 10k; → 30k in 320235).
+- 02:13 M32 r5 "6k" 2.0375 → STOP; 02:20 found it is the GCP 5k model (and M4 ub1.7's "10k" 1.8705 the 9k model): migrated
+  checkpoints carry GCP's dirpath, so desa saved new lasts as last-v1.ckpt while stage scores read last.ckpt. Fixed:
+  GCP last.ckpt → last-gcp.ckpt (M4 ub1.7, M32 r5, sphere s1), last-v1 → last.ckpt; wrong JSONs renamed *_WRONG-*;
+  re-scores of keep-10000 / keep-6000: 344521 / 344522. Muon sphere 339447 started 02:13 in the M32 slot.
+- 02:17 GCP cluster READY (leave-one-out; `sinfo` lists all 9 partitions, nodes idle~). Code synced (md5 = desa),
+  ~/pyfix pyarrow 24 (image env still pyarrow 26 + numpy 1.26), HF pinned revisions downloading on the controller,
+  data cache copy = desa job 344737 (md5 check). sweep.py gcp sbatch now `--partition=a100-40g-x1,a100-80g-x1`.
+- 02:20 M4 ub1.7 true 10k = 1.8529 (passes the bar of its time) → resume 14k → 30k on GCP.
+- 02:31 GCP data cache copied (672 s at ~5 MB/s over IAP, 13 files md5 identical) and M4 ub1.7's 14k last.ckpt as
+  `last-desa.ckpt` + its 6k/10k JSONs (md5 identical). 02:41 GCP smoke (job 1, scratchpad `loo/smoke_gcp.sh`): 30 Muon
+  steps + 4-batch NELBO on a100-40g-x1, node up in ~3 min, COMPLETED in 6 min; Muon on 60 matrices; NELBO 22.5 at step 30.
+  1 A100 = ~7 s/step (2.4x slower than a desa slot), so sweep.py site `gcp8` = one a2-highgpu-8g per cell (8 x 32,
+  accumulation 2, global 512; partitions a100-40g-x8-spot,a100-40g-x8). 02:45 GCP jobs 2, 3 = Muon lr 4e-3 / 1e-3 (gcp8).
+- 03:10 no 8 x A100 capacity: a100-40g-x8-spot and a100-40g-x8 (on demand) fail every boot with
+  ZONE_RESOURCE_POOL_EXHAUSTED (bulkInsert VM_MIN_COUNT_NOT_REACHED), a100-80g-x8-use5 never boots either. GCP 2-5
+  cancelled; everything on 1 x A100 (`--site gcp`, a100-40g-x1,a100-80g-x1; nodes come up in us-central1-b / -f).
+  Moved from desa (cancelled there): 320236 → GCP 6 (M8 r4), 320238 → 7 (M4 r2.1), 319639 → 8 (M32 r14),
+  319640 → 9 (M32 K0.25 r7); GCP 10 = g2_M4_ub1.7_r1.06 resume 14k → 30k (`--steps 10000,30000`); GCP 11 / 12 = Muon
+  lr 4e-3 / 1e-3. desa keeps Muon M4 ub2 339448 and sphere s1 329721 (a desa slot frees ~07:00, sooner than 1 A100).
+  `loo/submit_parts.py <partitions> <sweep args>` submits with a one-off partition list.
+- 08:05 g2_M16_sphere_muon 6k = 1.9312 (−0.62% vs AdamW sphere, 2-seed mean 1.9432) → 339447 on to 10k.
+  08:17 gcloud token expired (re-auth needed): GCP jobs 6-12 keep running, unseen until `gcloud auth login`.
+- 09:45 **user: "try tune adamw paprameter" + EDM2 (2312.02696, now in papers/)**. Code: OPTIM_WD / OPTIM_BETA1 /
+  OPTIM_BETA2 / OPTIM_EPS / EVAL_DISABLE_EMA env in configs/config.yaml (defaults unchanged); AdamW weight decay only on
+  the blocks' 2D weights (trainer_base). Wave H on desa: b2-0.99 401759, b2-0.95 401760, wd0.1 401761 (0 → 30k chains,
+  variance at 6k); sphere s1 329721 HELD behind them (`scontrol release 329721` later). 401718 = 1-GPU smoke of the
+  knobs + EMA-vs-raw stage scores of M8 ub1.2 keep-30000 / keep-10000 (eval/nelbo_{30000_ema,30000_raw,10000_raw}.json).
+- 10:15 smoke OK (60 decayed block matrices / 72 not, β2 read, resumes). EMA vs raw (10% val, M8 ub1.2): 10k 1.8561 vs
+  1.9516 (EMA −4.9%), 30k 1.6907 vs 1.6881 (raw −0.16%): EMA is no lever at 30k under the WSD decay.
+- 10:40 **g2_M4_ub2_r0.9 30k = 1.6723** (full val; +0.10% vs M8 ub1.2 1.6706, tie; std 1.096 vs 1.263; GenPPL 9.74 @ 3.94).
+  Its slot → Muon M4 ub2 339448 (started 10:43).
+- 11:46 user re-logged into gcloud. GCP 6k: M8 r4 2.1130 (+7.8% vs r1.5) and M4 ub1.7 r2.1 2.0032 (+3.0%) stopped by the
+  bar (GCP 6, 7 COMPLETED): the fitted rate loses. Muon lr4e-3 1.9167 (−0.34% vs lr2e-3, tie) → 10k; Muon lr1e-3 1.9562
+  (+1.7%) → GCP 12 cancelled. Code synced to GCP (trainer_base / config md5 = desa). Wave H b2-0.95 / wd0.1 moved
+  desa → GCP 13 / 14 (desa 401760 / 401761 cancelled: the next desa slots free ~14:20 and ~17:45); b2-0.99 401759
+  stays on desa (next slot). GCP results pulled; W&B synced from desa.
+- 12:05 MuonAdamW weight decay → hidden matrices only (AdamW group wd 0; no earlier cell affected); code re-synced
+  (trainer_base md5 2bc5534b on both sites). g2_M8_ub1.2_r1.5_muon_wd0.1 = GCP 15 (0 → 30k chain, variance at 6k).
+- 12:00 **user: "If there're queued jobs, you might allocate them to GCP to accelerate, finish the hyperparameter search
+  ASAP"**. b2-0.99: desa 401759 cancelled → GCP 16 (1 A100). Sphere s1 (13k → 30k): 1 A100 would take ~33 h (7 s/step)
+  vs ~17 h on desa, so its last-gcp.ckpt + 6k / 10k scores are copied to GCP (desa job 407627, `loo/sph_to_gcp.sbatch`,
+  as last-desa.ckpt) and it is tried on gcp8 (8 x A100, ~5-6 h) once the copy lands. desa 329721 stays HELD as the
+  fallback if the x8 VMs still do not boot.
+- 12:05 sphere s1 ckpt on GCP (md5 c85bf631 both sides). desa 329721 cancelled (sweep.py skips a cell queued at either
+  site) → GCP 17 on gcp8: ZONE_RESOURCE_POOL_EXHAUSTED for a2-highgpu-8g again (resume.log), Slurm keeps retrying.
+- 12:12 **user: "8xA100 40G might be hard to allocate, you might try 2xA100 40G or 4xA100 40G"**. Blueprint
+  `deployment/gcp/ml_slurm_hyperdlm.yaml`: new nodesets/partitions a100-40g-x2 (a2-highgpu-2g, max 8) and a100-40g-x4
+  (a2-highgpu-4g, max 4), on demand, all four zones, listed on the controller. `gcluster create -w` + `terraform plan`
+  (cluster group): 16 add / 2 change / 2 destroy; the controller and running nodes untouched (the 2 replaced are the
+  x8-spot instance templates, provider drift `instance_termination_action STOP -> null`). tfstate backup: scratchpad
+  `tfstate_bak_1215/`. The apply was blocked by the auto-mode classifier (IaC apply): waiting for the user. sweep.py
+  sites `gcp4` / `gcp2` (4 / 2 x A100, per-GPU 32, accumulation 4 / 8) ready; sphere s1 → gcp4 once the partition exists.
+- 12:30 g2_M16_sphere_muon 10k = 1.8333 (−0.95% vs AdamW sphere 1.8509; +0.47% vs Muon M8 1.8247, inside the 0.5% rule)
+  → 339447 on to 30k (~20 h on desa).
+- 13:15 user deployed the cluster: partitions a100-40g-x2 (8 nodes) and a100-40g-x4 (4 nodes) exist. GCP 17 (x8 spot)
+  still ZONE_RESOURCE_POOL_EXHAUSTED → cancelled; sphere s1 → gcp4 GCP 18: a2-highgpu-4g STOCKOUT too (18:19 UTC; the
+  nodeset allows zones a/b/c/f like x1, whose nodes run in -c / -f) → cancelled; → gcp2 GCP 19 (13:25).
+  Seen in the project: `packer-6022e2` (n2-standard-4, us-central1-a, RUNNING, created 18:09 UTC, label ghpc_role=packer)
+  with no new image: an image build from a deploy without `--skip packer`, apparently orphaned. Not touched; reported.
+- 13:22 a2-highgpu-2g STOCKOUT as well (18:20 UTC): only 1 x A100 boots in us-central1 (-c, -f). GCP 19 cancelled;
+  sphere s1 back on desa (409649, 13k → 30k from last-gcp.ckpt, the next slot ~14:20, ~17 h). The x2 / x4 / x8
+  partitions stay for later; sweep.py sites gcp2 / gcp4 / gcp8.
+- 14:15 **g2_M16_sphere seed 2 30k = 1.6857** (full val; +0.15% vs B 1.6832, tie; +0.90% vs M8 ub1.2 1.6706; GenPPL 10.53
+  @ 3.92): the sphere's 10k lead (−0.59% vs B) vanished. Sphere s1 409649 took the slot (14:19).
+- 14:55 g2_M4_ub2_r0.9_muon 6k = 1.9200 (−1.97% vs AdamW 1.9585; tie with Muon M8 1.9233) → 339448 on to 10k / 30k.
+- 17:15 Muon lr 4e-3 10k = 1.8346 (+0.54% vs lr 2e-3 1.8247, above the 1.8338 bar) → GCP 11 cancelled.
+  Muon M8 (320235) at 30k 16:52; its ppl.json val/nll 1.3504 (AdamW pair 1.3700); full-val NELBO due ~17:20.
+- 17:18 **g2_M8_ub1.2_r1.5_muon 30k = 1.6513** (full val; −1.16% vs AdamW 1.6706; the best GOAL 2; +4.37% vs MDLM
+  1.5821; GenPPL 10.80 @ 3.99). 320235 DONE, W&B synced. nelbo_variance keep-30000 of it and of its AdamW pair:
+  413479 / 413480 (1 GPU each, logs/hbfm_elbo_var_*).
+- 17:25 keep-30000 split (first 512 seq.): AdamW 1.5842 = recon. 0.2111 + path-KL 1.3731; Muon 1.5684 = 0.1972 + 1.3712.
+  Muon's 30k gain is all at the horizon. The 4 desa GPUs freed by 320235 are left idle until wave H's 6k scores.
+- 17:50 g2_M4_ub2_r0.9_muon 10k = 1.8147 (−2.25% vs AdamW 1.8566; −0.55% vs Muon M8; best 10k) → 339448 to 30k.
+  GCP 8 g2_M32_ub0.36_r14 6k = 2.1552 (+7.84% vs r5 1.9985): stopped by its bar. Pull + W&B sync of GCP 8 / 11: 413921.
+- 17:58 GCP 9 g2_M32_K0.25_ub0.72_r7 6k = 2.1544 (tie with r14; +7.80% vs r5): stopped by its bar. R does not matter at a
+  fixed unit clock. GCP now: wave H (13-16, 6k ~19:00-20:00) and M4 ub1.7 (10, to 30k). Pull it with wave H.
+- 20:05 wave H 6k: b2-0.95 = 1.9418 (−0.96% vs AdamW 1.9606; both terms, est. std flat), b2-0.99 = 1.9524 (−0.42%).
+  wd0.1 and muon_wd0.1 not yet. → new cell g2_M8_ub1.2_r1.5_muon_b2-0.95 (sweep.py, wave H list) on desa 419888
+  (`--steps 6000,10000,30000 --variance 6000`): Muon's AdamW group at β2 0.95. Pair: Muon M8 1.9233 / 1.8247 / 1.6513.
+- 20:15 wd0.1 6k = 1.9759 (+0.78% vs AdamW): GCP 14 cancelled. 419888 pending: other users took 4 of the 6 A6000s
+  freed on kuleshov-compute-02; it starts when 4 GPUs are free.
+- 20:20 muon_wd0.1 6k = 1.9341 (+0.56% vs Muon 1.9233; path-KL up): GCP 15 cancelled. b2-0.99 (GCP 16) cancelled after
+  its 6k + variance (b2 0.95 carries the question). GCP left: 13 (b2 0.95 → 10k) and 10 (M4 ub1.7 → 30k).
+- 20:21 419888 (muon_b2-0.95) RUNNING on kuleshov-compute-02, config optim muon / beta2 0.95 checked, 2.9 it/s
+  (= Muon M8). GCP results of wave H + M32 r7 pulled and W&B-synced (420306).
+- 23:35 419888 at step 4000 (23:27; 2000 steps per ~92 min after the start-up evals), so 6k ~01:00, 10k ~04:00,
+  30k ~19:30 Nov 12. GCP 13 (b2 0.95) at 8k (22:53), 10k ~01:40. GCP 10 (M4 ub1.7) wrote 30k ppl.json; nelbo.json pending.
+- 23:38 M4 ub1.7 30k = 1.6811 (+0.53% vs M4 ub2 1.6723; GenPPL 9.59 @ 3.88). GCP 10 DONE. Pull + W&B sync 426885.
+  (426885 skipped the sync: CELLS takes the cell name, not the tag; 426955 synced 3095 rows.)
+- 01:00 Nov 12 419888 Muon + b2 0.95 6k = 1.9256 (+0.11% vs Muon 1.9233, tie). Passes 1.976 → variance + 10k (~04:00).
+- 01:08 its keep-6000 variance 1.8136 / 0.2665 / 1.5471 / 0.233 (Muon 1.8140 / 0.2543 / 1.5597 / 0.236): tie. Training on to 10k.
+- 01:40 GCP 13 AdamW b2 0.95 10k = 1.8421 (−0.75% vs AdamW 1.8561; +1.51% vs best 10k 1.8147 > 0.5%): GCP 13 cancelled
+  01:45. GCP queue empty. Pull + W&B sync 428338.
+- 04:15 419888 Muon + b2 0.95 10k = 1.8336 (+0.49% vs Muon 1.8247; +1.04% vs best 1.8147 > 0.5%): cancelled 04:20.
+  Left (desa): 339448 Muon M4 (24k), 339447 Muon M16 sphere (25k), 409649 M16 sphere s1 (27k), all → 30k.
+- 07:50 409649 M16 sphere s1 30k = 1.6765 (s2 1.6857; mean 1.6811 vs B 1.6832, tie); GenPPL 10.53 @ 3.81. DONE.
+  Muon M4 at ~30k (eval ~08:40). Muon M16 sphere at 28k.
+- 08:05 339448 Muon M4 30k = 1.6514 (= Muon M8 1.6513; −1.25% vs AdamW M4 1.6723), GenPPL 9.94 @ 3.91. COMPLETED.
+  Variance (keep-30000, 512 × 8): Muon M4 446953, AdamW M4 446955. Left: 339447 Muon M16 sphere (28k → 30k ~11:00).
+- 08:40 RESULTS.md GOAL 2 section rewritten as final (not reached: 1.6513, +4.37% vs MDLM); setup.md GOAL 2 pointer added.
+  To fill in: Muon M16 sphere 30k row and answer 5, the M4 30k variance split.
+- 08:10 M4 30k variance (512 × 8): AdamW 1.5832 / 0.2008 / 1.3824 / est 0.215; Muon 1.5636 / 0.1911 / 1.3726 / 0.215.
+  Muon's M4 gain splits recon / path-KL evenly; M4 vs M8 at 30k: lower est. std (−8%) and between-seq std (−13%).
+  RESULTS answers 1, 3, 5 and 'why the gap stays' updated. Left: Muon M16 sphere 30k (339447).
+- 09:10 339447 Muon M16 sphere 30k = 1.6672 (−0.83% vs AdamW sphere mean 1.6811; +0.96% vs best 1.6513), GenPPL 10.94 @ 3.99.
+  All GOAL 2 runs done; no GOAL 2 jobs on desa or GCP. RESULTS.md GOAL 2 complete. Final: not reached (1.6513, +4.37%).
+- 09:30 user closed GOAL 2 (accepts 1.6513 as the in-scope result; no model/loss or setup changes). W&B synced (449349).
+- 09:40 GCP cleanup verified via application-default credentials (REST): leave-one-out has no A100 compute VM, no
+  packer-* VM, no unattached disk. Running: mlslurmhyp-controller (deployment) and two older instances not from this experiment.
+- 01:35 wave C+ on GCP (0 → 30k chains): g2_M16_sphere_phase job 11, g2_M16_sphere_L6 job 12 (sweep.py `sphere`
+  knob = SPHERE_* env). Cancel by hand at 6k if > 0.5% behind g2_M16_sphere (1.9402), i.e. above ~1.950.
+  All four GCP jobs (9-12) running by 01:28 (job 12 needed a second VM boot). A100 speed (micro-batches of 32,
+  16 per step): M8 sphere 3.1 it/s (6k ~10:00), M16 sphere phase 2.4 it/s (6k ~12:30).
+- GCP sphere: job 9 (afterok 2) = the whole rest of the cell in one job (`--steps 10000,30000 --variance 6000`):
+  6k gate → variance of keep-6000 → 10k → 10k gate (1.871) → 30k + finals; it exits by itself past a gate.
+  Why one job (user 17:00: A100s are hard to get, queue ahead): `a100-40g-x1` has PowerDownOnIdle=YES, so the
+  VM is deleted when a job ends and every chained job would claim a fresh A100. Job 3 (10k alone) was cancelled.
+  Cancel job 9 by hand if the sphere's 10k is > 0.5% behind the best GOAL 2 cell (the bar in the job is B's only).
+- W&B: from the 10k stages on, every desa job ends with `sweep.py --site desa --wandb-sync --cells <cell>`
+  (WANDB_MODE=online; compute nodes reach api.wandb.ai). The key is read from s-flm-dev's `.wandb.env` (not copied:
+  this repo's .gitignore does not cover it). GCP cells are synced from desa after `sweep.py --site gcp --pull`.
+- Watcher: session scratchpad `g2watch.py` (exits on any job-state or eval-JSON change at desa or GCP; keeps g2watch.snap).
+- GCP: cluster `mlslurmhyp` (us-central1-a), login node `mlslurmhyp-slurm-login-001`, ssh only through IAP
+  (`SITES['gcp']['ssh']`), user `sc3379_cornell_edu`, `/home` = Filestore. Image env `/opt/conda/envs/sfm` has pyarrow 26,
+  which fails on its numpy 1.26: jobs prepend `~/pyfix` (pyarrow 24.0.0, as desa). A2_CPUS raised to 1000 by the user (2026-11-09; A100 capacity is scarce):
+  partition `a100-40g-x1`, 1 GPU x micro-batch 32. Data cache and gpt2 / gpt2-xl / gpt2-large HF caches copied to
+  `~/sfm_home`. Code: `sweep.py --site gcp --sync-code` (never while its jobs run a script).
+
 ## 1. Jobs
 
 2026-10-31 01:00, user: target a final validation NELBO of 1.7; use a stricter early-stopping rule
@@ -535,6 +767,10 @@ keep-10000 were exported from nlplarge's /scratch (CPU job 849453) into sfm_home
 - `sweep.py`: per-cell config dict (`cfg`), wave-2 cells, `--cells`, `--steps` (stages),
   `--score-keep`, `--wandb-sync`; drives the a6000 site locally when run as sc3379; KEEP_EVERY=2000.
 - `report.py` reads `cfg()`; new files `gate.py`, `nelbo_variance.py/.sbatch`, `EXPERIMENT.md`.
+- 2026-11-11 (GOAL 2 wave H): `configs/config.yaml` optim.weight_decay / beta1 / beta2 / eps from OPTIM_WD /
+  OPTIM_BETA1 / OPTIM_BETA2 / OPTIM_EPS and eval.disable_ema from EVAL_DISABLE_EMA (`oc.decode` of `oc.env`, defaults
+  unchanged); `trainer_base.configure_optimizers` decays only the blocks' 2D weights under AdamW when weight decay > 0
+  (one param group when 0); sweep.py cell keys `b2`, `wd`.
 
 ## 4. Where things are
 
@@ -569,3 +805,5 @@ the summary) and puts the stage NELBOs and final evals in the summary. Then
   "For this experiment"), e.g. a cell that fails the gate or would only block better cells.
 - sc3379 cannot use the thickstun partition ("User's group not permitted").
 - Don't edit `scripts/train|sample/tinystories/hbfm.sh` while jobs run them.
+- A checkpoint dir moved between sites keeps the old site's dirpath in its callback state: rename its last.ckpt
+  (e.g. last-gcp.ckpt) before resuming, or Lightning saves new lasts as last-v1.ckpt and evals of last.ckpt read the old one.

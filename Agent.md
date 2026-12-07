@@ -200,6 +200,28 @@ Login Nodes
 (ARC also exposes A100-80GB on the CUI and Biomed clusters via their own `a100_*_q`
 queues — see the docs page above.)
 
+### GCP Slurm (costly: explicit approval required)
+
+**Paid by the hour** (approx. on-demand: ~$3.7/h for one A100 40 GB VM, ~$40/h for an 8× A100 80 GB VM; a
+1M-step OWT HBFM run ≈ $11–13k). Use GCP **only when the experiment's `experiments/{project_name}/setup.md`
+explicitly approves it** (e.g. "Conduct experiments on desa partition and GCP"). Without that approval do not
+touch it: no deploy, image build, VM, job submission or `gcloud` call.
+
+- Project `hyper-dlm` (account `sc3379@cornell.edu`), region `us-central1`; `gcloud` at `~/google-cloud-sdk/bin`
+  (login: `deployment/gcp/gcp_login.sh`). Google Cluster Toolkit (`gcluster`) Slurm; all files in `deployment/gcp/`.
+- Storage (once): `gcp_storage_deploy_{hdd,ssd}.sh` → VPC `hyperdlm-net` + `/home` Filestore
+  `hyperdlm-home-{hdd,ssd}` (deploy one of the two). `gcluster destroy hyperdlm-storage-*` deletes all of `/home`.
+- Cluster: `[STORAGE=hdd|ssd] bash gcp_slurm_deploy.sh [--skip packer]` (looks up the Filestore IP itself);
+  redeploying or destroying the cluster never touches `/home`. Zone `us-central1-a` (`-c` also has every type).
+- Partitions: `a100-40g-x1` (default, 1× A100 40 GB), `a100-80g-x1`, `a100-80g-x8` (8× A100 80 GB, NVSwitch:
+  OWT / LM1B, one job per VM), `a100-80g-x8-spot` (submit with `--requeue`), `l4-24g-x1` (Sudoku / graph
+  coloring only), `cpu` (tokenization, reports).
+- Quota (checked 2026-11-08): A100 40 GB 32, A100 80 GB 16, L4 96, no H100/H200/B200. Blockers: `A2_CPUS` = 12
+  allows only one A100 VM until raised; spot A100 80 GB = 0; the Filestore API (`file.googleapis.com`) is disabled.
+- Jobs: one job = one VM (Lightning DDP inside a node); drop `NCCL_P2P_DISABLE=1` on these nodes. `/home` is
+  network storage and every VM starts with a cold cache: read the dataset cache once at job start
+  (`cat ${CACHE_DIR}/<dataset>.dat/*.arrow > /dev/null`) and request more `--mem` than its size.
+
 ---
 
 ## Experimental Scripts Write Up

@@ -1,0 +1,426 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+---
+
+blueprint_name: ml-slurm-hyperdlm
+
+vars:
+  project_id:  leave-one-out
+  deployment_name: ml-slurm-hyperdlm
+  region: us-central1   # leave-one-out allows US locations only (cornell.edu organization policy); the only US
+                        # region with A100 40GB and 80GB, L4 and n2
+  zone: us-central1-a
+  home_server_ip: "{SET_ME}"   # IP of the /home Filestore; gcp_slurm_deploy.sh looks it up and passes it with --vars
+  zones:   # a2-highgpu (40GB) is in all four, a2-ultragpu (80GB) only in -a and -c
+  - us-central1-a
+  - us-central1-b
+  - us-central1-c
+  - us-central1-f
+  enable_cleanup_compute: true
+  new_image:
+    family: ml-slurm
+    project: $(vars.project_id)
+  disk_size_gb: 100   # the image and every node's boot disk (nodesets take this var): sfm env + HF model caches
+  metadata: # Workaround for https://github.com/GoogleCloudPlatform/cluster-toolkit/discussions/3243
+    VmDnsSetting: GlobalOnly
+
+# Recommended to use GCS backend for Terraform state
+# See https://github.com/GoogleCloudPlatform/hpc-toolkit/tree/main/examples#optional-setting-up-a-remote-terraform-state
+#
+# terraform_backend_defaults:
+#  type: gcs
+#  configuration:
+#    bucket: <<BUCKET_NAME>>
+
+deployment_groups:
+- group: primary
+  modules:
+  # The VPC and the /home Filestore belong to hyperdlm_storage_hdd.yaml or hyperdlm_storage_ssd.yaml (deploy that first), so
+  # redeploying or destroying this cluster never deletes them; this blueprint only attaches to them.
+  - id: network
+    source: modules/network/pre-existing-vpc
+    settings:
+      network_name: hyperdlm-net
+      subnetwork_name: hyperdlm-primary-subnet
+
+  # the network's us-east5 subnet, for the a100_80g_x8_use5 nodeset
+  - id: network_use5
+    source: modules/network/pre-existing-vpc
+    settings:
+      network_name: hyperdlm-net
+      subnetwork_name: hyperdlm-use5-subnet
+      region: us-east5
+
+  - id: homefs
+    source: modules/file-system/pre-existing-network-storage
+    settings:
+      server_ip: $(vars.home_server_ip)
+      remote_mount: nfsshare
+      local_mount: /home
+      fs_type: nfs
+
+  - id: script
+    source: modules/scripts/startup-script
+    settings:
+      runners:
+      - type: data
+        destination: /var/tmp/sfm-requirements.txt
+        source: $(ghpc_stage("../../requirements.txt"))   # the repo's requirements.txt (relative to this blueprint)
+      - type: shell
+        destination: install-ml-libraries.sh
+        content: |
+          #!/bin/bash
+          # this script is designed to execute on Slurm images published by SchedMD that:
+          # - are based on Debian distribution of Linux
+          # - have NVIDIA drivers pre-installed
+
+          set -e -o pipefail
+
+          echo "deb https://packages.cloud.google.com/apt google-fast-socket main" > /etc/apt/sources.list.d/google-fast-socket.list
+          apt-get update --allow-releaseinfo-change
+          apt-get install --assume-yes google-fast-socket git   # git: requirements.txt installs lm-evaluation-harness from GitHub
+
+          CONDA_BASE=/opt/conda
+
+          if [ -d $CONDA_BASE ]; then
+                  exit 0
+          fi
+
+          DL_DIR=\$(mktemp -d)
+          cd $DL_DIR
+          curl -L -O https://github.com/conda-forge/miniforge/releases/download/24.7.1-2/Miniforge3-24.7.1-2-Linux-x86_64.sh
+          HOME=$DL_DIR bash Miniforge3-24.7.1-2-Linux-x86_64.sh -b -p $CONDA_BASE
+          cd -
+          rm -rf $DL_DIR
+          unset DL_DIR
+
+          source $CONDA_BASE/bin/activate base
+          conda init --system
+          conda config --system --set auto_activate_base False
+          # following channel ordering is important! use strict_priority!
+          conda config --system --set channel_priority strict
+          conda update -n base conda --yes
+
+          ### create a virtual environment for tensorflow
+          conda create -n tf python=3.11 --yes
+          conda activate tf
+          pip install tensorflow[and-cuda]==2.18.*
+          pip install tensorrt==10.6.*
+
+          ### create a virtual environment for pytorch
+          conda create -n pytorch python=3.11 --yes
+          conda activate pytorch
+          pip install torch torchvision torchaudio
+
+          ### the repo's env `sfm` (README: python 3.12), pinned to the working desa env
+          conda create -n sfm python=3.12 --yes
+          conda activate sfm
+          # cu128 build: check that `nvidia-smi` on a node shows a driver new enough for CUDA 12.8 (>= 570)
+          pip install torch==2.7.0 --index-url https://download.pytorch.org/whl/cu128
+          # models/dit.py imports flash_attn unconditionally and requirements.txt does not list it:
+          # the prebuilt wheel the desa env uses (compiling it on the 4-vCPU build VM takes hours)
+          pip install https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post1/flash_attn-2.8.3.post1%2Bcu12torch2.7cxx11abiTRUE-cp312-cp312-linux_x86_64.whl
+          # torch==2.7.0 keeps pip from replacing the cu128 build while resolving the requirements
+          pip install -r /var/tmp/sfm-requirements.txt torch==2.7.0
+
+- group: packer
+  modules:
+  - id: custom-image
+    source: modules/packer/custom-image
+    kind: packer
+    use:
+    - network
+    - script
+    settings:
+      # give VM a public IP to ensure startup script can reach public internet
+      # w/o new VPC
+      omit_external_ip: false
+      source_image_project_id: [schedmd-slurm-public]
+      # see latest in https://github.com/GoogleCloudPlatform/slurm-gcp/blob/master/docs/images.md#published-image-family
+      source_image_family: slurm-gcp-6-11-debian-12
+      # You can find size of source image by using following command
+      # gcloud compute images describe-from-family <source_image_family> --project schedmd-slurm-public
+      disk_size: $(vars.disk_size_gb)
+      disk_type: pd-ssd
+      image_family: $(vars.new_image.family)
+      # building this image does not require a GPU-enabled VM
+      machine_type: n2-standard-4
+      state_timeout: 15m
+
+- group: cluster
+  modules:
+  - id: examples
+    source: modules/scripts/startup-script
+    settings:
+      runners:
+      - type: data
+        destination: /var/tmp/torch_test.sh
+        content: |
+          #!/bin/bash
+          source /etc/profile.d/conda.sh
+          conda activate sfm
+          python3 torch_test.py
+      - type: data
+        destination: /var/tmp/torch_test.py
+        content: |
+          import torch
+          import torch.utils.benchmark as benchmark
+
+          def batched_dot_mul_sum(a, b):
+              '''Computes batched dot by multiplying and summing'''
+              return a.mul(b).sum(-1)
+
+          def batched_dot_bmm(a, b):
+              '''Computes batched dot by reducing to bmm'''
+              a = a.reshape(-1, 1, a.shape[-1])
+              b = b.reshape(-1, b.shape[-1], 1)
+              return torch.bmm(a, b).flatten(-3)
+
+          # use GPU if available, else CPU
+          device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+          print('Using device:', device)
+          if device.type == 'cuda':
+              print(torch.cuda.get_device_name(0))
+
+          # benchmarking
+          x = torch.randn(10000, 64)
+          t0 = benchmark.Timer(
+              stmt='batched_dot_mul_sum(x, x)',
+              setup='from __main__ import batched_dot_mul_sum',
+              globals={'x': x})
+          t1 = benchmark.Timer(
+              stmt='batched_dot_bmm(x, x)',
+              setup='from __main__ import batched_dot_bmm',
+              globals={'x': x})
+          print(t0.timeit(100))
+          print(t1.timeit(100))
+
+  # 1x A100 40GB: TinyStories HBFM runs, all HBFM sampling / eval, GPU tests
+  - id: a100_40g_x1_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 32   # NVIDIA_A100_GPUS 32 (leave-one-out us-central1, 2026-11-10), shared with a100_40g_x8
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-1g
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x1_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x1_nodeset]
+    settings:
+      partition_name: a100-40g-x1   # partition names must match ^[a-z][a-z0-9-]*$ (no underscores)
+      is_default: true
+
+  # 8x A100 40GB: offered in all four us-central1 zones (fallback when a2-ultragpu-8g is stocked out)
+  - id: a100_40g_x8_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 4   # NVIDIA_A100_GPUS 32 / 8 (shared with a100_40g_x1)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-8g
+      enable_placement: false
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x8_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x8_nodeset]
+    settings:
+      partition_name: a100-40g-x8
+
+  # 8x A100 40GB: offered in all four us-central1 zones (fallback when a2-ultragpu-8g is stocked out)
+  - id: a100_40g_x8_spot_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 16   # PREEMPTIBLE_NVIDIA_A100_GPUS 128 / 8 (A2_CPUS 2000 / 96 would allow 20; PREEMPTIBLE_CPUS 0)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-8g
+      enable_placement: false
+      enable_spot_vm: true
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x8_spot_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x8_spot_nodeset]
+    settings:
+      partition_name: a100-40g-x8-spot
+
+  # 2x / 4x A100 40GB (2026-11-11): when a2-highgpu-8g is stocked out, smaller multi-GPU hosts may still be free
+  - id: a100_40g_x2_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 8   # NVIDIA_A100_GPUS 32 / 2 would allow 16; 8 (shared with the other a100_40g nodesets)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-2g
+      enable_placement: false
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x2_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x2_nodeset]
+    settings:
+      partition_name: a100-40g-x2
+
+  - id: a100_40g_x4_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 4   # NVIDIA_A100_GPUS 32 / 4 would allow 8; 4 (shared with the other a100_40g nodesets)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-highgpu-4g
+      enable_placement: false
+      instance_image: $(vars.new_image)
+
+  - id: a100_40g_x4_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_40g_x4_nodeset]
+    settings:
+      partition_name: a100-40g-x4
+
+  # 1x A100 80GB: memory-heavy single-GPU work (horosphere readout, NELBO training)
+  - id: a100_80g_x1_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 16   # NVIDIA_A100_80GB_GPUS 16 (leave-one-out us-central1), shared with a100_80g_x8
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-ultragpu-1g
+      instance_image: $(vars.new_image)
+
+  - id: a100_80g_x1_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_80g_x1_nodeset]
+    settings:
+      partition_name: a100-80g-x1
+
+  # 8x A100 80GB (NVSwitch): OWT and LM1B runs, one job per VM (the repo's jobs launch DDP with
+  # Lightning inside one node; multi-node is not set up), or two 4-GPU TinyStories runs per VM
+  - id: a100_80g_x8_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 2   # NVIDIA_A100_80GB_GPUS 16 / 8 (shared with a100_80g_x1)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-ultragpu-8g
+      enable_placement: false   # single-VM jobs need no compact placement
+      instance_image: $(vars.new_image)
+
+  - id: a100_80g_x8_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_80g_x8_nodeset]
+    settings:
+      partition_name: a100-80g-x8
+      exclusive: false   # jobs request --gres=gpu:<n>, so several can share one VM
+
+  # 8x A100 80GB in us-east5, for when us-central1 is stocked out: the only US-east region where a2-ultragpu-8g
+  # scored high (capacity advisor, 2026-11-10). Its nodes mount /home from us-central1 over NFS (cross-region:
+  # slower, and inter-region traffic is billed).
+  - id: a100_80g_x8_use5_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network_use5]
+    settings:
+      region: us-east5   # region, zone and zones override the us-central1 deployment vars
+      zone: us-east5-a
+      zones: [us-east5-a, us-east5-b]   # the us-east5 zones offering a2-ultragpu-8g
+      node_count_dynamic_max: 1   # NVIDIA_A100_80GB_GPUS 8 / 8 (leave-one-out us-east5; A2_CPUS 1000)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-ultragpu-8g
+      enable_placement: false
+      instance_image: $(vars.new_image)
+
+  - id: a100_80g_x8_use5_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_80g_x8_use5_nodeset]
+    settings:
+      partition_name: a100-80g-x8-use5
+      exclusive: false   # as a100-80g-x8
+
+  # the same VMs as spot: much cheaper but reclaimable at any time; submit with --requeue
+  # (resubmitting the same OUTPUT_DIR resumes from checkpoints/last.ckpt)
+  - id: a100_80g_x8_spot_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 8   # PREEMPTIBLE_NVIDIA_A100_80GB_GPUS 64 / 8 (A2_CPUS 2000 shared by all A2 nodesets)
+      bandwidth_tier: gvnic_enabled
+      machine_type: a2-ultragpu-8g
+      enable_placement: false
+      enable_spot_vm: true
+      instance_image: $(vars.new_image)
+
+  - id: a100_80g_x8_spot_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [a100_80g_x8_spot_nodeset]
+    settings:
+      partition_name: a100-80g-x8-spot
+
+  # 1x L4 24GB: small jobs (Sudoku, graph coloring). Sudoku fits batch 256 in 24 GB (as on the A5000s),
+  # uses ~1 core and ~7.5 GB RAM with 2 loader workers; 32 GB leaves room for the scripts' num_workers=8
+  - id: l4_24g_x1_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 50   # NVIDIA_L4_GPUS 50 (leave-one-out us-central1; CPUS 3000, G2 has no family CPU quota)
+      bandwidth_tier: gvnic_enabled
+      machine_type: g2-standard-8   # 8 vCPU / 32 GB
+      instance_image: $(vars.new_image)
+
+  - id: l4_24g_x1_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [l4_24g_x1_nodeset]
+    settings:
+      partition_name: l4-24g-x1
+      exclusive: false
+
+  # no GPU: OWT / LM1B tokenization, report.py, plots
+  - id: cpu_nodeset
+    source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+    use: [network]
+    settings:
+      node_count_dynamic_max: 12   # a cap, not the quota: N2_CPUS 3000 (leave-one-out us-central1) would allow 93
+      bandwidth_tier: gvnic_enabled
+      machine_type: n2-standard-32
+      instance_image: $(vars.new_image)
+
+  - id: cpu_partition
+    source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+    use: [cpu_nodeset]
+    settings:
+      partition_name: cpu
+
+  # no separate login VM: the controller (mlslurmhyp-controller) is also the login node; ssh to it and submit there
+  - id: slurm_controller
+    source: community/modules/scheduler/schedmd-slurm-gcp-v6-controller
+    use:
+    - network
+    - a100_40g_x1_partition
+    - a100_40g_x8_partition
+    - a100_40g_x8_spot_partition
+    - a100_40g_x2_partition
+    - a100_40g_x4_partition
+    - a100_80g_x1_partition
+    - a100_80g_x8_partition
+    - a100_80g_x8_use5_partition
+    - a100_80g_x8_spot_partition
+    - l4_24g_x1_partition
+    - cpu_partition
+    - homefs
+    settings:
+      enable_controller_public_ips: true
+      instance_image: $(vars.new_image)
+      controller_startup_script: $(examples.startup_script)   # the torch_test files, formerly on the login VM
