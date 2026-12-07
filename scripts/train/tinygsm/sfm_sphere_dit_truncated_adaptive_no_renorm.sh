@@ -19,7 +19,8 @@ SELF_CORRECTION_TARGET="${SELF_CORRECTION_TARGET:-argmax}"   # argmax / softmax 
 SELF_CORRECTION_GAMMA="${SELF_CORRECTION_GAMMA:-1.0}"   # share of the sequences on the self-correction bridge, the rest on the data bridge (training.self_correction_gamma)
 SELF_CORRECTION_RAMP="${SELF_CORRECTION_RAMP:-[0,0]}"   # [start,end] steps of the half-cosine rise of that share from 0 (training.self_correction_ramp)
 SELF_CORRECTION_TAU="${SELF_CORRECTION_TAU:-1.0}"   # schedule sampling: the self-correction rows only at times up to tau, 0 = noise, 1 = data (training.self_correction_tau)
-LAST_EVERY="${LAST_EVERY:-0}"   # > 0: also refresh last.ckpt (the resume point) every LAST_EVERY steps, e.g. on spot VMs; 0 = only with the 10k checkpoints
+CKPT_EVERY="${CKPT_EVERY:-10_000}"   # steps between the kept step checkpoints (callbacks.checkpoint_every_n_steps.every_n_train_steps)
+LAST_EVERY="${LAST_EVERY:-0}"   # > 0: also refresh last.ckpt (the resume point) every LAST_EVERY steps, e.g. on spot VMs; 0 = only with the CKPT_EVERY checkpoints
 
 LAST_ARGS=()
 if [ "${LAST_EVERY}" -gt 0 ]; then
@@ -76,6 +77,6 @@ python -u -m main \
     trainer.val_check_interval=10_000 \
     trainer.max_steps="${MAX_STEPS}" \
     trainer.limit_val_batches=500 \
-    callbacks.checkpoint_every_n_steps.every_n_train_steps=10_000 \
+    callbacks.checkpoint_every_n_steps.every_n_train_steps="${CKPT_EVERY}" \
     "${LAST_ARGS[@]}" \
     hydra.run.dir="${OUTPUT_DIR}"

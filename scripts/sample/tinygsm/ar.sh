@@ -9,6 +9,8 @@ CACHE_DIR="${CACHE_DIR:-${REPO_ROOT}/data_cache}"
 OUTPUT_DIR="${OUTPUT_DIR:-${REPO_ROOT}/eval_runs/tinygsm/ar}"
 NUM_NODES="${NUM_NODES:-1}"
 DEVICES="${DEVICES:-1}"
+TEMPERATURE="${TEMPERATURE:-1.0}"     # divides the logits
+GREEDY="${GREEDY:-False}"             # True: argmax next token (the temperature then has no effect)
 
 cd "${REPO_ROOT}"
 
@@ -23,7 +25,8 @@ python -u -m main \
     algo=ar \
     sampler=ar \
     sampler.early_stopping=True \
-    sampler.greedy=False \
+    sampler.greedy="${GREEDY}" \
+    sampler.temperature="${TEMPERATURE}" \
     loader.eval_batch_size=32 \
     loader.num_workers=4 \
     trainer.num_nodes="${NUM_NODES}" \
