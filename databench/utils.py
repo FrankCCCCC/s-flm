@@ -67,14 +67,24 @@ def _sample_answers(diffusion_model, config, logger, tokenizer, out_dir,
 
   rank, world_size = fabric.global_rank, fabric.world_size
   batch_size = config.loader.eval_batch_size
+  max_len = config.model.length
   ar = config.sampler.predictor == 'ar'
   by_length = {}
+  records = []
+  skipped = 0
   for i in range(rank, len(dataset), world_size):
-    by_length.setdefault(len(dataset[i]['input_ids']) if ar else 0, []).append(i)
+    input_len = len(dataset[i]['input_ids'])
+    if input_len >= max_len:
+      records.append({'index': i, **score(dataset[i], '')})
+      skipped += 1
+      continue
+    by_length.setdefault(input_len if ar else 0, []).append(i)
+  if skipped:
+    logger.warning(f'Rank {rank}: skipped {skipped} prompt(s) with length >= '
+                   f'model.length ({max_len}), scored as empty completion.')
   batches = [indices[k:k + batch_size] for _, indices in sorted(by_length.items())
              for k in range(0, len(indices), batch_size)]
   eos = tokenizer.eos_token_id
-  records = []
   for batch_indices in tqdm(batches, desc=f'Rank {rank} sampling',
                             disable=rank != 0):
     padded, lengths = _pad_prefix_batch(
