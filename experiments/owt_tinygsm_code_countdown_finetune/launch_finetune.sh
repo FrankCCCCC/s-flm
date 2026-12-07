@@ -5,11 +5,11 @@
 #   2. the TinyGSM starting checkpoints (released ones, EMA + loop counters reset) if missing: trainer/prep_init.py on a
 #      compute node; the OWT ones are owt_sft_init/ (made for experiments/owt_sft)
 #   3. the four sweeps, 12 SLURM jobs each
-# Usage: bash experiments/launch_finetune.sh <partition> [--gpus N] [--dry_run]
+# Usage: bash experiments/owt_tinygsm_code_countdown_finetune/launch_finetune.sh <partition> [--gpus N] [--dry_run]
 #   (--gpus / --dry_run go to the sweeps; with --dry_run, steps 1-2 only print what they would run)
 set -euo pipefail
-PARTITION="${1:?usage: bash experiments/launch_finetune.sh <partition> [--gpus N] [--dry_run]}"; shift
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+PARTITION="${1:?usage: bash experiments/owt_tinygsm_code_countdown_finetune/launch_finetune.sh <partition> [--gpus N] [--dry_run]}"; shift
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 PY=/home/sc3379/anaconda3/envs/sfm/bin/python
 RELEASE=/share/desa/nfs02/sc3379/sfm_home/s-flm_release
 SMOLLM=HuggingFaceTB/SmolLM-135M
