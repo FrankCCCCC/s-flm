@@ -15,6 +15,10 @@ NOISE_REMOVAL="${NOISE_REMOVAL:-ancestral}"   # last step: ancestral (sample) / 
 EVAL_BS="${EVAL_BS:-32}"
 LOSS_TYPE="${LOSS_TYPE:-elbo}"         # ada_ce: the sampler's steps follow the adaptive schedule the checkpoint was trained with (scripts/train/tinygsm/duo.sh); elbo: the log-linear schedule
 ADAPTIVE="${ADAPTIVE:-False}"          # True: the adaptive schedule of the checkpoint with any LOSS_TYPE: set it for a checkpoint trained with ADAPTIVE=True (ada_elbo). ada_ce always uses it
+POSTERIOR_MODEL_PARAM_WEIGHT="${POSTERIOR_MODEL_PARAM_WEIGHT:-0.0}"   # the checkpoint's training value (part of the model; algo.posterior_model_param_weight)
+POSTERIOR_DECODE="${POSTERIOR_DECODE:-False}"   # True: the temperature and the greedy last step act on log x_theta + w log(b / a) [word on display] (sampler.posterior_decode)
+POSTERIOR_DECODE_WEIGHT="${POSTERIOR_DECODE_WEIGHT:-1.0}"   # w of POSTERIOR_DECODE: 1 = the posterior of x_0, 0 = x_theta alone (sampler.posterior_decode_weight)
+LAST_STEP_EVIDENCE="${LAST_STEP_EVIDENCE:-0.0}"   # TEMPERATURE=1, standard decode: the greedy last step takes the argmax of log x_theta + w log(b / a) [word on display] (sampler.last_step_evidence)
 
 if [ "${LOSS_TYPE}" = "ada_ce" ] || [ "${ADAPTIVE}" = "True" ]; then
   NOISE_ARGS=(noise=log-linear-adaptive noise.adaptive_refit_every=50 noise.adaptive_buffer_size=$((50 * 512)) noise.adaptive_ema=0.9 noise.adaptive_uniform_mix=1e-3)
@@ -34,11 +38,15 @@ python -u -m main \
     model.length=512 \
     algo=duo-base \
     algo.loss_type="${LOSS_TYPE}" \
+    algo.posterior_model_param_weight="${POSTERIOR_MODEL_PARAM_WEIGHT}" \
     "${NOISE_ARGS[@]}" \
     sampler=ancestral \
     sampler.steps="${STEPS}" \
     sampler.noise_removal="${NOISE_REMOVAL}" \
     sampler.temperature="${TEMPERATURE}" \
+    sampler.posterior_decode="${POSTERIOR_DECODE}" \
+    sampler.posterior_decode_weight="${POSTERIOR_DECODE_WEIGHT}" \
+    sampler.last_step_evidence="${LAST_STEP_EVIDENCE}" \
     loader.eval_batch_size="${EVAL_BS}" \
     loader.num_workers=4 \
     trainer.num_nodes="${NUM_NODES}" \

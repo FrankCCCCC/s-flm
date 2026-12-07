@@ -6,5 +6,8 @@ noise_removal: ancestral  # ancestral / greedy
 use_float64: true
 p_nucleus: 1.0
 temperature: 1.0
+posterior_decode: False   # uniform diffusion: the temperature and the greedy last step act on log x_theta + w * log( q(x_t = k | x_0 = k) / q(x_t = j | x_0 = k) ) [k = the word on display, j != k] (samplers.uniform_posterior_x0)
+posterior_decode_weight: 1.0   # w of posterior_decode: 1 = the posterior of x_0, 0 = x_theta alone
+last_step_evidence: 0.0   # w: uniform diffusion, temperature 1, standard decode: the greedy last step takes the argmax of log x_theta + w * log( q(x_t = k | x_0 = k) / q(x_t = j | x_0 = k) ) [k = the word on display, j != k]
 num_sample_batches: 2
 num_sample_log: 2

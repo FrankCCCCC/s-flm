@@ -23,6 +23,7 @@ SELF_CORRECTION_FIT_SCHEDULE="${SELF_CORRECTION_FIT_SCHEDULE:-True}"   # LOSS_TY
 LOSS_TYPE="${LOSS_TYPE:-elbo}"       # elbo: the NELBO on the log-linear schedule / ada_ce: the plain CE at noise levels drawn by the adaptive (InfoNoise) log-linear schedule (algo.loss_type)
 ADA_UNIFORM_MIX="${ADA_UNIFORM_MIX:-1e-3}"   # ada_ce: share of the uniform density in the schedule's draw of t; 1.0 = no adaptation, the plain CE on the log-linear schedule (noise.adaptive_uniform_mix)
 ADAPTIVE="${ADAPTIVE:-False}"   # True: the adaptive log-linear schedule (the ada_ce settings below) with any LOSS_TYPE; with LOSS_TYPE=elbo this is ada_elbo, the NELBO on the adaptive schedule. ada_ce always uses it
+POSTERIOR_MODEL_PARAM_WEIGHT="${POSTERIOR_MODEL_PARAM_WEIGHT:-0.0}"   # w: x_theta = softmax(logits + w log q(z_t | x)), the posterior parametrization; 0 = the regular softmax(logits) (algo.posterior_model_param_weight)
 LAST_EVERY="${LAST_EVERY:-0}"   # > 0: also refresh last.ckpt (the resume point) every LAST_EVERY steps, e.g. on spot VMs; 0 = only with the 10k checkpoints
 
 LAST_ARGS=()
@@ -57,6 +58,7 @@ python -u -m main \
     model.length=512 \
     algo=duo-base \
     algo.loss_type="${LOSS_TYPE}" \
+    algo.posterior_model_param_weight="${POSTERIOR_MODEL_PARAM_WEIGHT}" \
     "${NOISE_ARGS[@]}" \
     seed="${SEED}" \
     optim.lr="${LR}" \

@@ -166,7 +166,71 @@ class DUO_BASE(trainer_base.UniformState):
 
   def _process_model_output(
       self, model_output, xt, sigma, context=None):
-    del xt, sigma, context
+    r"""
+    Posterior parametrization (Bayes: $q(x_0 | x_t) \propto p(x_0) q(x_t | x_0)$): Hold out the model prediction $x_theta(k)$
+    and consider the evidence $q(x_t | x_0)$ individually. Compute $p(x_0 = k | x_t) \propto x_theta(k) q(x_t | x_0 = k)$, 
+    where $x_theta$ = softmax(logits) is the model's prediction (log_x = log x_theta; model_output = logits / temperature).
+    The result log_p is returned; the loss and the sampler use it as log x_theta. w = `algo.posterior_model_param_weight`;
+    w = 0 is the regular log softmax(model_output).
+
+    ## Concept
+    
+    Define $a = \frac{1-\alpha_t}{V}$. Since at time $t$, $q(x_t = k | x_0 = k) = alpha_t + a$, 
+    and $q(x_t = j | x_0 = k) = a$ for $j \neq k$,
+    thus the summation over all possible $x_t$ is $q(x_t = k | x_0 = k) + (V - 1) * q(x_t = j | x_0 = k)$ 
+      = (alpha_t + a) + (V-1) * a
+      = alpha_t + V * a
+      = alpha_t + V * \frac{1-\alpha_t}{V}
+      = 1
+
+    Pseudo Code:
+    Given $k \neq j$, we have
+    if x_t == k:
+      p(x_0 = k | x_t = k) \propto x_theta(k) q(x_t = k | x_0 = k) = x_theta(k) (alpha_t + a)
+    else:
+      p(x_0 = k | x_t = j) \propto x_theta(k) q(x_t = j | x_0 = k) = x_theta(k) a
+
+    Therefore, to compute x_theta(k) q(x_t = k | x_0 = k) and x_theta(k) q(x_t = j | x_0 = k),
+    we can use the following formula:
+    ```
+    likelihood = torch.where(k == xt, alpha_t + a, a)
+    log_p = (log_x + likelihood.log()).log_softmax(-1)
+    ```
+
+    ## Numerical Stability Consideration
+    Numerics: log a runs from about -11 to -16 over the sampler's steps (V = 49,152, 180 steps) and goes to minus infinity as alpha_t approaches 1. 
+    Adding it to every logit and relying on the softmax to cancel it wastes precision. In bf16, which the training head in algo.py uses, 
+    a shift of -16 rounds the logits to steps of up to 0.125 (I measured an error of 0.0625 on a toy example). 
+    The sampler works in float64, so there it hardly matters.
+
+    ## How does the code works
+
+    However, the implementation uses the normalized evidence,
+    which is the log of the ratio of the evidence to $q(x_t = j | x_0 = k) = a$:
+    log_norm_evidence = log( q(x_t = k | x_0 = k) / q(x_t = j | x_0 = k) ) = log(1 + alpha_t / a) = log(1 + V * alpha_t / (1 - alpha_t)).
+    The normalization will be cancelled out by the softmax at the end, so we can just use the normalized evidence to compute the log posterior.
+
+    Then, the log posterior $\log p(x_0 = k | x_t)$ of the word on display (k == x_t) is
+    log_p = log_x + w * log( q(x_t = k | x_0 = k) / q(x_t = j | x_0 = k) ) = log_x + w * log(1 + alpha_t / a)
+    and log_p = log_x for the other words.
+
+    Finally, take log softmax, we will get the log posterior at temperature `temperature`:
+    log_p = \log softmax(log_p / temperature)
+
+    ## Log Noise Scale $\sigma$
+
+    The log noise scale is $\sigma = -\log \alpha_t$ (time conditioning). `forward` has already divided the
+    logits by the temperature; temper the evidence with them.
+    """
+    w = self.config.algo.posterior_model_param_weight
+    if w:
+      assert self.time_conditioning
+      alpha_t = torch.exp(-sigma.float())[:, None, None]
+      evidence = w * torch.log1p(self.vocab_size * alpha_t / (1 - alpha_t))
+      if context is not None and 'temperature' in context:
+        evidence = evidence / context.temperature
+      model_output = model_output.scatter_add(
+        -1, xt[..., None], evidence.to(model_output.dtype).expand(*xt.shape, 1))
     return model_output.log_softmax(dim=-1)
 
   def _soft_target(self, p):

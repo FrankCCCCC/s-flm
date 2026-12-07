@@ -241,6 +241,85 @@ def _decode_posterior_tokens(
     noise_removal_step=noise_removal_step)
 
 
+def uniform_posterior_x0(log_x, xt, alpha_t, vocab_size, temperature=1.0,
+                         weight=1.0):
+  r"""Uniform diffusion: the model's posterior of x_0 at temperature
+  `temperature`.
+
+  ## Concept
+
+  The denoiser output x_theta is not that posterior. The reverse step
+  $q(x_s | x_t, x_0 = x_theta)$ multiplies $q(x_t | x_0)$ in, so it is
+    $p(x_0 = k | x_t) \propto x_theta(k) q(x_t | x_0 = k)$,
+
+  Define $a = \frac{1-\alpha_t}{V}$. Since at time $t$, $q(x_t = k | x_0 = k) = alpha_t + a$, 
+  and $q(x_t = j | x_0 = k) = a$ for $j \neq k$,
+  thus the summation over all possible $x_t$ is $q(x_t = k | x_0 = k) + (V - 1) * q(x_t = j | x_0 = k)$ 
+    = (alpha_t + a) + (V-1) * a
+    = alpha_t + V * a
+    = alpha_t + V * \frac{1-\alpha_t}{V}
+    = 1
+
+  Pseudo Code:
+  Given $k \neq j$, we have
+  if x_t == k:
+    p(x_0 = k | x_t = k) \propto x_theta(k) q(x_t = k | x_0 = k)
+  else:
+    p(x_0 = k | x_t = j) \propto x_theta(k) q(x_t = j | x_0 = k)
+
+  Therefore, to compute x_theta(k) q(x_t = k | x_0 = k) and x_theta(k) q(x_t = j | x_0 = k),
+  we can use the following formula:
+  ```
+  likelihood = torch.where(k == xt, alpha_t + a, a)
+  log_p = (log_x + likelihood.log()).log_softmax(-1)
+  ```
+
+  ## Numerical Stability Consideration
+  Numerics: log a runs from about -11 to -16 over the sampler's steps (V = 49,152, 180 steps) and goes to minus infinity as alpha_t approaches 1. 
+  Adding it to every logit and relying on the softmax to cancel it wastes precision. In bf16, which the training head in algo.py uses, 
+  a shift of -16 rounds the logits to steps of up to 0.125 (I measured an error of 0.0625 on a toy example). 
+  The sampler works in float64, so there it hardly matters.
+
+  ## How does the code works
+
+  However, the implementation uses the normalized evidence,
+  which is the log of the ratio of the evidence to $q(x_t = j | x_0 = k) = a$:
+  log_norm_evidence = log( q(x_t = k | x_0 = k) / q(x_t = j | x_0 = k) ) = log(1 + alpha_t / a) = log(1 + V * alpha_t / (1 - alpha_t)).
+  The normalization will be cancelled out by the softmax at the end, so we can just use the normalized evidence to compute the log posterior.
+
+  Then, the log posterior $\log p(x_0 = k | x_t)$ of the word on display (k == x_t) is
+  log_p = log_x + w * log( q(x_t = k | x_0 = k) / q(x_t = j | x_0 = k) ) = log_x + w * log(1 + alpha_t / a)
+  and log_p = log_x for the other words.
+
+  Finally, take log softmax, we will get the log posterior at temperature `temperature`:
+  log_p = \log softmax(log_p / temperature)
+
+  Args:
+    log_x: [B, L, V] log x_theta at temperature 1.
+    xt: [B, L] the words on display.
+    alpha_t: [B, 1] or [B, L].
+    weight: w, the share of the evidence, log(1 + alpha_t / a), that the temperature
+      sharpens with x_theta: 1 = the posterior; 0 = x_theta alone, and at
+      temperature ~0 the standard decode (the argmax of x_theta).
+  Returns:
+    (log_p, log_x_t): the log posterior at `temperature`, and that posterior
+    with the evidence removed again (normalized), which is what the reverse
+    step takes in the place of log x_theta.
+  """
+  alpha_t = _expand_alpha_like(alpha_t, xt).to(log_x.dtype)
+  # log_norm_evidence = \log( q(x_t = k | x_0 = k) / a ) = \log(1 + alpha_t / a) = \log(1 + V * alpha_t / (1 - alpha_t))
+  # Since we will take softmax over the logit at the end, normalizing the evidence $q(x_t | x_0 = k) / a$  will be cancelled out
+  log_norm_evidence = torch.log1p(vocab_size * alpha_t / (1 - alpha_t))[..., None]
+  index = xt[..., None]
+  # log_p = \log p(x_0 = k | x_t) = \log x_theta(k) + w * \log(q(x_t | x_0 = k) / a) = \log x_theta(k) + w * \log(1 + alpha_t / a) for k == x_t
+  log_p = log_x.scatter_add(-1, index, weight * log_norm_evidence)
+  # Take softmax over the logit to get the posterior at temperature `temperature`, cancel out the normalizing constant a
+  log_p = (log_p / temperature).log_softmax(-1)
+  # Take softmax over the marginal \log softmax((\log x_theta(k) + w * \log(q(x_t | x_0 = k) / a)) / temperature - \log(q(x_t | x_0 = k) / a))
+  log_x_t = log_p.scatter_add(-1, index, -log_norm_evidence).log_softmax(-1)
+  return log_p, log_x_t
+
+
 def _decode_ancestral_update(
     sampler, model, log_probs, current_tokens, alpha_s, alpha_t, *,
     is_last_step):
@@ -372,11 +451,22 @@ class AncestralSampler(Sampler):
 
   def __init__(self, use_float64=False,
                noise_removal='ancestral', steps_policy='full',
-               temperature=1.0):
+               temperature=1.0, posterior_decode=False,
+               posterior_decode_weight=1.0, last_step_evidence=0.0):
     self.use_float64 = use_float64
     self.noise_removal = noise_removal
     self.steps_policy = steps_policy
     self.temperature = temperature
+    # Uniform diffusion: the temperature and the greedy last step act on the
+    # posterior of x_0 (`uniform_posterior_x0`), not on x_theta.
+    self.posterior_decode = posterior_decode
+    self.posterior_decode_weight = posterior_decode_weight
+    # Uniform diffusion, standard decode at temperature 1: the greedy last
+    # step takes the argmax of log x_theta + w log(1 + V * alpha_t / (1 - alpha_t)) [word on display].
+    # 0 = the argmax of x_theta, 1 = the argmax of the posterior of x_0.
+    self.last_step_evidence = last_step_evidence
+    assert not last_step_evidence or (
+      temperature == 1.0 and not posterior_decode)
     assert noise_removal in ('ancestral', 'greedy')
     assert steps_policy in ('full', 'proportional')
 
@@ -425,15 +515,37 @@ class AncestralSampler(Sampler):
 
     log_probs = _maybe_cast_log_probs(
       model.forward(xt=state.xt, sigma=sigma_t,
-                    context=AncestralContext(temperature=self.temperature)),
+                    context=AncestralContext(
+                      temperature=(1.0 if self.posterior_decode
+                                   else self.temperature))),
       self.use_float64)
 
     current_tokens = state.xt[:, state.start_idx:]
     log_probs_window = log_probs[:, state.start_idx:]
 
-    current_tokens[:] = _decode_ancestral_update(
-      self, model, log_probs_window, current_tokens,
-      alpha_s, alpha_t, is_last_step=is_last_step)
+    if self.posterior_decode:
+      assert model.diffusion_type == 'uniform'
+      log_posterior, log_probs_window = uniform_posterior_x0(
+        log_probs_window, current_tokens, alpha_t, model.vocab_size,
+        temperature=self.temperature, weight=self.posterior_decode_weight)
+      if is_last_step and self.noise_removal == 'greedy':
+        current_tokens[:] = log_posterior.argmax(dim=-1)
+      else:
+        current_tokens[:] = _decode_posterior_tokens(
+          model, log_probs_window, current_tokens, alpha_s, alpha_t,
+          greedy=False, noise_removal_step=is_last_step,
+          use_float64=self.use_float64)
+    elif (self.last_step_evidence and is_last_step
+          and self.noise_removal == 'greedy'):
+      assert model.diffusion_type == 'uniform'
+      log_posterior, _ = uniform_posterior_x0(
+        log_probs_window, current_tokens, alpha_t, model.vocab_size,
+        weight=self.last_step_evidence)
+      current_tokens[:] = log_posterior.argmax(dim=-1)
+    else:
+      current_tokens[:] = _decode_ancestral_update(
+        self, model, log_probs_window, current_tokens,
+        alpha_s, alpha_t, is_last_step=is_last_step)
 
     self._project_prefix(state.xt, state.prefix_tokens, 
                          state.prefix_lengths)
@@ -2000,7 +2112,10 @@ def get_sampler(config):
       use_float64=s.use_float64,
       noise_removal=s.noise_removal,
       steps_policy=s.steps_policy,
-      temperature=s.temperature)
+      temperature=s.temperature,
+      posterior_decode=s.get('posterior_decode', False),
+      posterior_decode_weight=s.get('posterior_decode_weight', 1.0),
+      last_step_evidence=s.get('last_step_evidence', 0.0))
 
   if s.predictor == 'ar':
     return ARSampler(

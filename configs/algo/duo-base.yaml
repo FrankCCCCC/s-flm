@@ -8,3 +8,4 @@ subs_masking: False
 causal_attention: False
 loss_type: elbo  # elbo, low_var / ada_ce: the plain CE of the prediction at noise levels drawn by an adaptive (InfoNoise) schedule, which samples where the CE changes (needs e.g. noise=log-linear-adaptive)
 adaLN: True
+posterior_model_param_weight: 0.0  # w: x_theta = softmax(logits + w log q(z_t | x)), the logits a residual on w times the evidence of the word on display (Bayes); 0 = the regular softmax(logits)
