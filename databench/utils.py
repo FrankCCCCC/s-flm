@@ -73,12 +73,12 @@ def _sample_answers(diffusion_model, config, logger, tokenizer, out_dir,
   records = []
   skipped = 0
   for i in range(rank, len(dataset), world_size):
-    L = len(dataset[i]['input_ids'])
-    if L >= max_len:
+    input_len = len(dataset[i]['input_ids'])
+    if input_len >= max_len:
       records.append({'index': i, **score(dataset[i], '')})
       skipped += 1
       continue
-    by_length.setdefault(L if ar else 0, []).append(i)
+    by_length.setdefault(input_len if ar else 0, []).append(i)
   if skipped:
     logger.warning(f'Rank {rank}: skipped {skipped} prompt(s) with length >= '
                    f'model.length ({max_len}), scored as empty completion.')
