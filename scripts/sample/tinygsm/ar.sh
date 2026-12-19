@@ -11,6 +11,7 @@ NUM_NODES="${NUM_NODES:-1}"
 DEVICES="${DEVICES:-1}"
 TEMPERATURE="${TEMPERATURE:-1.0}"     # divides the logits
 GREEDY="${GREEDY:-False}"             # True: argmax next token (the temperature then has no effect)
+EVAL_BS="${EVAL_BS:-1}"               # ARSampler takes one prefix length per batch; GSM8K prompts differ in length
 
 cd "${REPO_ROOT}"
 
@@ -27,7 +28,7 @@ python -u -m main \
     sampler.early_stopping=True \
     sampler.greedy="${GREEDY}" \
     sampler.temperature="${TEMPERATURE}" \
-    loader.eval_batch_size=32 \
+    loader.eval_batch_size="${EVAL_BS}" \
     loader.num_workers=4 \
     trainer.num_nodes="${NUM_NODES}" \
     trainer.devices="${DEVICES}" \
