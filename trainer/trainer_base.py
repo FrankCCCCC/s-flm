@@ -827,7 +827,7 @@ class AbsorbingState(Diffusion):
       assert self.parameterization in {'mean', 'subs'}
 
   def q_xt(self, x, alpha_t, use_pure_noise,
-           valid_tokens=None):
+           valid_tokens=None, target=None):
     """Computes the noisy sample xt.
 
     Args:
@@ -838,7 +838,10 @@ class AbsorbingState(Diffusion):
           (batch_size, diffusion_model_input_length). If provided,
           only positions where valid_tokens == 1 are noised;
           prompt positions (valid_tokens == 0) stay clean.
+      target: Diffusion.nll passes the self-correction target; the
+          absorbing bridge has none.
     """
+    assert target is None
     if use_pure_noise:
       xt = torch.full_like(x, self.mask_index)
     else:

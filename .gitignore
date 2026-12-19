@@ -190,6 +190,7 @@ multirun/
 *.out
 *.npz
 experiments/*/logs/
+experiments/*/jobs/
 outputs_old/
 **.env
 data/
