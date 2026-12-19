@@ -1,37 +1,37 @@
 ## GOAL
 
-Load the released pre-trained checkpoints of DUO, S-FLM, MDLM and AR (pre-trained on TinyGSM, the fine-tuned on Countdown, https://huggingface.co/FrankCCCCC/owt_tinygsm_code_countdown_finetune)
-. Fine-tune (SFT) all four and self-correct DUO and S-FLM on Countdown and Countdown pass@k=0 hard subset and evaluate on Countdown test set with hyperparameters set from related work for a fair comparison. I want to know how much improvement does the self correction fine-tuning bring in comparison to SFT fine-tuning; also test how `sampler.posterior_evidence` affects the results.
+Load the released pre-trained checkpoints of DUO, S-FLM, MDLM and AR (pre-trained on TinyGSM, then fine-tuned on Countdown, https://huggingface.co/FrankCCCCC/owt_tinygsm_code_countdown_finetune)
+. Fine-tune (SFT) all four and self-correct DUO and S-FLM on Countdown and Countdown pass@k=0 hard subset and evaluate on Countdown test set with hyperparameters set from related work for a fair comparison. I want to know how much improvement does the self correction fine-tuning bring in comparison to SFT fine-tuning; also test how `sampler.last_step_evidence` and `sampler.posterior_decode_weight` affect the results.
 
 - Countdown: Use dataloader.py to prepare it
-- Countdown pass@k=0 hard subset: Let k=5, Download the pass@5=0 hard subset for TinyGSM from https://huggingface.co/datasets/FrankCCCCC/self_corr_data_cache/tree/main. Let DUO: `tinygsm_pretrained_countdown_finetune/hard_k5/duo` and S-FLM: `tinygsm_pretrained_countdown_finetune/hard_k5/sfm`.
+- Countdown pass@k=0 hard subset: Let k=5, Download the pass@5=0 hard subset for Countdown from https://huggingface.co/datasets/FrankCCCCC/self_corr_data_cache/tree/main. Let DUO: `tinygsm_pretrained/countdown_finetune/hard_k5/duo` and S-FLM: `tinygsm_pretrained/countdown_finetune/hard_k5/sfm`.
 
-## TinyGSM Fine Tune Exp: Setting Up
+## Countdown Fine Tune Exp: Setting Up
 
 - Training
-    - Init from https://huggingface.co/FrankCCCCC/owt_tinygsm_code_countdown_finetune (`FINETUNE_PATH`)
-        - DUO: `tinygsm/duo.ckpt`
-        - S-FLM+trunc+ada: `tinygsm/sfm/sphere_dit_truncated_adaptive_no_renorm.ckpt`
-        - MDLM: `tinygsm/mdlm.ckpt`
-        - AR: `tinygsm/ar.ckpt`
+    - Init from `/share/desa/nfs02/sc3379/sfm_home/outputs/` (not on HF; `FINETUNE_PATH`): the Countdown SFT of the TinyGSM release, `experiments/tinygsm_countdown_finetune`, seed 1, latest converged checkpoint
+        - DUO: `tinygsm_countdown_finetune/duo_seed1/checkpoints/ep1609_step67500_val0.3577.ckpt` (67.5k)
+        - S-FLM+trunc+ada: `tinygsm_countdown_finetune/sfm_seed1/checkpoints/ep1073_step45000_val1.1651.ckpt` (45k)
+        - MDLM: (no SFT checkpoint yet)
+        - AR: (no SFT checkpoint yet)
     - Data: 
         - `data.tokenizer_name_or_path=HuggingFaceTB/SmolLM-135M model.length=512`
         - Training:
-            - Full: `data=tiny-gsm`
+            - Full: `data=countdown`
             - pass@5=0 Hard Subset: Download from https://huggingface.co/datasets/FrankCCCCC/self_corr_data_cache/tree/main, 
-                - DUO: `tinygsm_pretrained/hard_k5/duo`
-                - S-FLM: `tinygsm_pretrained/hard_k5/sfm`
+                - DUO: `tinygsm_pretrained/countdown_finetune/hard_k5/duo`
+                - S-FLM: `tinygsm_pretrained/countdown_finetune/hard_k5/sfm`
         - Evaluation:
-            - GSM8K test set: `data=gsm8k-test`
-    - AdamW: LR: 1e-4, constant after 2.5k warmup, β 0.9 / 0.999 on every parameter; weight decay 0.
-    - Training Steps: **30k**, Batch Size: **512**, Max Seq Len: **512**, bf16, EMA 0.9999 (continued from the release: EMA num_updates 250k)
+            - Countdown test set: `data=countdown-test data.test_size=1000` (a fixed 1,000-problem subset)
+    - AdamW: LR: 1e-4, constant after 125-step warmup, β 0.9 / 0.999 on every parameter; weight decay 0.
+    - Training Steps: **1.5k**, Batch Size: **512**, Max Seq Len: **512**, bf16, EMA 0.9999 (continued from the init: EMA num_updates = its SFT steps)
     - 3 random seed: {1, 2, 3}
-    - All other config remain default, same as papers/Language Modeling with Hyperspherical Flows.pdf (`scripts/train/tinygsm/{duo,sfm_sphere_dit_truncated_adaptive_no_renorm,mdlm,ar}.sh`)
-    - Checkpoint every 5k steps
+    - All other config remain default, same as papers/Language Modeling with Hyperspherical Flows.pdf (`scripts/train/countdown/{duo,sfm,mdlm,ar}.sh`)
+    - Checkpoint every 500 steps
 
 ---
 
-## TinyGSM Fine Tune Exp: Setting Up
+## Countdown Fine Tune Exp: Setting Up
 
 - Arms:
     - `ctrl` (original loss) control group: Fine tune 4 models with original SFT loss as control group baseline
@@ -39,16 +39,15 @@ Load the released pre-trained checkpoints of DUO, S-FLM, MDLM and AR (pre-traine
     - `sc`: Self-Correction fine tuning group: Fine tune S-FLM and DUO with self correction loss.
         - SELF_CORRECTION: True
         - SELF_CORRECTION_TARGET: argmax
-        - SELF_CORRECTION_GAMMA: 1.0
+        - SELF_CORRECTION_GAMMA: {1.0, 0.9}
         - SELF_CORRECTION_RAMP: [0, 0]
-        - soft mixing: {1.0, 0.9, 0.5}
         - Schedule Sampling \tau: {0.5, 0.8, 1.0}
 
 ---
 
-## TinyGSM Fine Tune Exp: Setting Up
+## Countdown Fine Tune Exp: Setting Up
 
-- Evaluation 1: pass@1 on GSM8K test set (`mode=gsm8k_eval, data=gsm8k-test`), sampling steps: {4, 8, 16, 32, 64, 128, 180, 1024}, EMA weights, at step 0, 5k, 10k, 20k, 30k
+- Evaluation 1: Countdown test accuracy (`mode=countdown_eval, data=countdown-test data.test_size=1000`), sampling steps: {256}, EMA weights, at step 0, 500, 1k, 1.5k
     - S-FLM: 
         - Exact-velocity, top_k_v = -1 (avg across vocab)
         - Greedy decoding for last sampling step
@@ -62,7 +61,7 @@ Load the released pre-trained checkpoints of DUO, S-FLM, MDLM and AR (pre-traine
     - AR: 
         - TEMPERATURE: 1.0
 
-- Evaluation 2: pass@1 on GSM8K test set (`mode=gsm8k_eval, data=gsm8k-test`), sampling steps: {4, 8, 16, 32, 64, 128, 180, 1024}, EMA weights, at step 0, 5k, 10k, 20k, 30k, top-1
+- Evaluation 2: Countdown test accuracy (`mode=countdown_eval, data=countdown-test data.test_size=1000`), sampling steps: {256}, EMA weights, at step 0, 500, 1k, 1.5k, top-1
     - S-FLM: 
         - Exact-velocity, top_k_v = 1 (top 1)
         - Greedy decoding for last sampling step
