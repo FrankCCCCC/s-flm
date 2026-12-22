@@ -36,8 +36,12 @@ LOGS = f'{REPO}/experiments/{PROJECT}/logs'
 SFM_HOME = '/share/desa/nfs02/sc3379/sfm_home'   # env + HF cache
 OUT = f'{SFM_HOME}/outputs/{PROJECT}'
 CACHE = '/share/desa/nfs02/sc3379/workspace/research/s-flm/data_cache'
-SBATCH = dict(partition='desa', exclude='desa-compute-01', gres='gpu:1', ntasks=1, cpus_per_task=1,
-              mem='24G', requeue=True)
+# user 2026-12-19 (RePlaid): the desa A6000s are kept for large models, any other free GPU of the cluster may be
+# used: the 24 GB Ampere cards of the gpu partition (the other cells ran on desa's A5000 / A6000). That partition is
+# preemptible: a requeued job resumes from its last checkpoint. yu-compute-01 cannot read
+# /share/desa/nfs02: a job that lands there ends at once, without a log.
+SBATCH = dict(partition='gpu', constraint='3090|a5000', exclude='yu-compute-01', gres='gpu:1', ntasks=1,
+              cpus_per_task=1, mem='24G', requeue=True)
 
 MAX_STEPS = 20000
 FEW = (4, 8, 16, 32, 64, 128)   # sampling steps of stage `few`
@@ -48,6 +52,9 @@ METHODS = {   # script stem, training knobs, (e1, e2) sampler knobs
   'sfm': ('sfm_truncated_adaptive', 'LR=3e-4', ('VELOCITY=exact TOPK_VELOCITY=-1', 'VELOCITY=exact TOPK_VELOCITY=1')),
   'eflm': ('eflm_rescale_auto', f'{EFLM} LR=1e-3',
            (f'{EFLM} VELOCITY=exact TOPK_VELOCITY=-1', f'{EFLM} VELOCITY=exact TOPK_VELOCITY=1')),
+  # user 2026-12-19: RePlaid at the paper's defaults (NELBO, learned schedule, embeddings / schedule at LR 1e-2), no
+  # self-conditioning; e1 / e2 = its DDPM sampler with e_theta over the vocabulary / the argmax word
+  'replaid': ('replaid', '', ('TOPK_VELOCITY=-1', 'TOPK_VELOCITY=1')),
 }
 CKPT_EVERY = 5000   # ctrl's checkpoint grid: a cut cell forks ctrl at the last multiple <= tau
 ALL = tuple(METHODS)
@@ -138,6 +145,7 @@ def main():
         name, tdir = f'{PROJECT}_{tag}' + '_few' * few, f'{OUT}/{tag}'
         done = [f'{tdir}/eval/{eval_dir(i, n)}/results.json' for i in (1, 2) for n in (FEW if few else (180,))]
         if (args.only not in name or name in active or all(map(os.path.exists, done))
+            or (few and not glob.glob(f'{tdir}/checkpoints/*-{MAX_STEPS}.ckpt'))   # not trained yet
             or (tau is not None and not os.path.exists(f'{tdir}/checkpoints/last.ckpt')
                 and fork_ckpt(method, seed, tau) is None)):
           continue

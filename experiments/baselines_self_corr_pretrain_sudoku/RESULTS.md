@@ -99,6 +99,10 @@ Soft mixing after the best switch step (gain over ctrl, e1 / e2, mean of 3 seeds
 - Caveat: one LR (each method's pretraining LR, constant after warmup); gamma was tried at each method's best
   switch step only. The fine-tune follow-up (`../baselines_self_corr_finetune_sudoku`, cosine LR from a 20k model)
   reverses DUO's sign even at gamma 1 and ends higher (79-80 %).
+- RePlaid (2026-12-20, the fourth model of setup.md): only `ctrl` was run, as the init of the fine-tune experiment:
+  50.4 ± 1.5 (e1) / 51.1 ± 1.6 (e2), between DUO (58.0 / 63.3) and EFLM (44.6 / 44.7). Its switch arms were not
+  run, so the question above is open for it. The four models are compared in
+  `../baselines_self_corr_finetune_sudoku/RESULTS.md`.
 
 ## Board accuracy at 20k (%, 2000 hard validation boards)
 
@@ -147,6 +151,8 @@ Soft mixing after the best switch step (gain over ctrl, e1 / e2, mean of 3 seeds
 | eflm | cut15000-g0.9 | e2 | 55.1 | 60.0 | 32.1 | 49.1 | 14.9 | 1: +5.2 / 2: +5.9 / 3: +1.9 | +4.4 |
 | eflm | cut15000-g0.5 | e1 | 54.1 | 60.2 | 33.1 | 49.2 | 14.2 | 1: +5.1 / 2: +5.6 / 3: +3.0 | +4.6 |
 | eflm | cut15000-g0.5 | e2 | 54.6 | 60.8 | 33.2 | 49.5 | 14.5 | 1: +4.8 / 2: +6.8 / 3: +3.0 | +4.8 |
+| replaid | ctrl | e1 | 48.6 | 51.0 | 51.5 | 50.4 | 1.5 |  |  |
+| replaid | ctrl | e2 | 49.5 | 51.3 | 52.6 | 51.1 | 1.6 |  |  |
 <!-- report:end -->
 
 ## Board accuracy at 20k by sampling steps (%, mean over seeds)
@@ -203,4 +209,6 @@ steps: a higher ceiling with a slower start.
 | eflm | cut15000 | e2 | 36.6 | 43.4 | 45.7 | 47.3 | 48.1 | 48.7 | 48.8 |
 | eflm | cut15000-g0.9 | e2 | 38.3 | 44.1 | 46.9 | 48.1 | 48.8 | 49.0 | 49.1 |
 | eflm | cut15000-g0.5 | e2 | 39.6 | 44.9 | 47.4 | 48.5 | 49.0 | 49.3 | 49.5 |
+| replaid | ctrl | e1 | 46.4 | 48.5 | 49.4 | 50.8 | 50.3 | 51.0 | 50.4 |
+| replaid | ctrl | e2 | 47.4 | 49.6 | 50.3 | 51.4 | 51.2 | 51.3 | 51.1 |
 <!-- few:end -->

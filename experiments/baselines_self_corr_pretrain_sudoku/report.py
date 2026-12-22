@@ -13,7 +13,7 @@ import statistics
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = '/share/desa/nfs02/sc3379/sfm_home/outputs/baselines_self_corr_pretrain_sudoku'
 RESULTS = f'{REPO}/experiments/baselines_self_corr_pretrain_sudoku/RESULTS.md'
-METHODS = ['duo', 'sfm', 'eflm']
+METHODS = ['duo', 'sfm', 'eflm', 'replaid']
 ARMS = ['ctrl', 'cut5000', 'cut10000', 'cut12500', 'cut15000'] + [
   f'cut{tau}-g{g}' for tau in (10000, 12500, 15000) for g in (0.9, 0.5)]
 TAG = re.compile(r'm-(\w+)_arm-([\w.-]+)_s-(\d)$')

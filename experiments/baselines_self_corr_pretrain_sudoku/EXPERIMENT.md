@@ -59,3 +59,27 @@ Measured: ~2.9 steps/s (A5000), so ctrl ~2 h + 2 evals; cut10000 ~1 h + evals; t
   1.0 everywhere).
 - `README.md` (`viz.py --index`): one row per figure, decoded against stored board accuracy. On the 2080 Ti the
   decoded accuracy differs from the stored eval (Ampere) by +0.25 +- 0.81 points (max 2.8), noise of the draw.
+
+## RePlaid (user, 2026-12-19)
+
+setup.md adds a fourth model. `sweep.py` has it as method `replaid` (every stage; `--only replaid` selects it). Its
+`ctrl` runs are the init of `../baselines_self_corr_finetune_sudoku`. Its three `ctrl` runs ran 2026-12-19 23:39 EST to
+2026-12-20 01:40 EST on RTX 3090s of partition `gpu` (user: small GPUs, the desa A6000s are kept for large models;
+3.0 optimizer steps / s, 20k steps in 1 h 50 min); its cut arms are not run (not asked).
+
+| method | script | original loss / noise | knobs |
+|---|---|---|---|
+| RePlaid | `scripts/train/sudoku/replaid.sh` | VDM NELBO, learned schedule gamma(t) | paper defaults: word embeddings of dimension 16, output prior ramped in over 5k steps, embeddings and schedule at LR 1e-2 (backbone 3e-4), weight decay 0.1 on the schedule's endpoints; no self-conditioning (user) |
+
+- Code: `algo.RePlaid`, `noise_schedules.LearnedGamma`, `samplers.RePlaidSampler`; tests `tests/test_replaid.py`.
+  Followed: RePlaid Alg. 1, Eq. 4, Eq. 14, Table 9, App. S, and Plaid's released code for what the papers leave out
+  (schedule network, gamma_0 = -3, gamma_1 = 6).
+- Aligned to this repo instead of the paper: gamma_t conditions the backbone through its adaLN (the paper adds a
+  time embedding at the input); the input projection keeps its bias; batch 256, 20k steps, constant LR after 2.5k
+  warmup steps, clip 1.0, EMA as the other models.
+- e1 / e2: its default sampler, the DDPM ancestral step, with the predicted embedding averaged over the vocabulary
+  (`TOPK_VELOCITY=-1`) / the argmax word's embedding (`TOPK_VELOCITY=1`); argmax readout. `STEPS` counts network
+  evaluations as for the other models (STEPS - 1 updates and the readout).
+- Self-correction rows (cut arms): the Gaussian bridge toward the predicted word's embedding, the three NELBO terms
+  against the data. They train the schedule like data rows (`training.self_correction_fit_schedule`, default True,
+  as S-FLM's adaptive schedule).
