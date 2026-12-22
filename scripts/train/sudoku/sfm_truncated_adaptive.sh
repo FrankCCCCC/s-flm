@@ -23,6 +23,7 @@ SELF_COND="${SELF_COND:-false}"      # LangFlow-style self-conditioning
 if [ "${SELF_COND}" = "true" ]; then SC_STRAT="strategy.find_unused_parameters=true"; else SC_STRAT=""; fi
 SELF_CORRECTION="${SELF_CORRECTION:-False}"   # True: noise toward the model's prediction f_theta(z_0), the loss still against the data (training.self_correction)
 SELF_CORRECTION_TARGET="${SELF_CORRECTION_TARGET:-argmax}"   # argmax / softmax / random (training.self_correction_target)
+SELF_CORRECTION_WRONG_RATE="${SELF_CORRECTION_WRONG_RATE:-0.15}"   # random: probability a blank cell gets a wrong digit (training.self_correction_wrong_rate)
 SELF_CORRECTION_GAMMA="${SELF_CORRECTION_GAMMA:-1.0}"   # share of the sequences on the self-correction bridge, the rest on the data bridge (training.self_correction_gamma)
 SELF_CORRECTION_RAMP="${SELF_CORRECTION_RAMP:-[0,0]}"   # [start,end] steps of the half-cosine rise of that share from 0 (training.self_correction_ramp)
 SELF_CORRECTION_ORIGIN_T="${SELF_CORRECTION_ORIGIN_T:-1.0}"   # noise time of the state the prediction is made from: 1 = pure noise, s < 1 = the data bridge at s (training.self_correction_origin_t)
@@ -58,6 +59,7 @@ python -u -m main \
     noise.adaptive_uniform_mix=1e-3 \
     training.self_correction="${SELF_CORRECTION}" \
     training.self_correction_target="${SELF_CORRECTION_TARGET}" \
+    training.self_correction_wrong_rate="${SELF_CORRECTION_WRONG_RATE}" \
     training.self_correction_gamma="${SELF_CORRECTION_GAMMA}" \
     training.self_correction_ramp="${SELF_CORRECTION_RAMP}" \
     training.self_correction_origin_t="${SELF_CORRECTION_ORIGIN_T}" \
