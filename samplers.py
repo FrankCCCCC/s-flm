@@ -389,6 +389,44 @@ def _early_stop_block(state, block_start, block_end, tokenizer):
   return bool(state.finished.all())
 
 
+@dataclass
+class Psi:
+  """kappa_t of the Psi-samplers (Sahoo et al., The Diffusion Duality,
+  Chapter II, Eq. 11-12): the probability that a token keeps the sampler's
+  own step. The default is the plain sampler."""
+  kappa: float = 1.0  # kappa_t on every step
+  eta: float = 0.0    # > 0, discrete diffusion: the ReMDM-equivalent rescale schedule instead (Suppl. A.5), kappa_t = 1 - eta * min(1 / (1 - alpha_s), 1 / alpha_t)
+
+  def kappa_t(self, alpha_t, alpha_s):
+    """kappa_t of the step from alpha_t to alpha_s; None = the plain step."""
+    if self.eta > 0:
+      return 1 - self.eta * torch.minimum(1 / (1 - alpha_s), 1 / alpha_t)
+    return self.kappa if self.kappa < 1 else None
+
+
+def psi_redraw(model, x_next, log_posterior, alpha_s, kappa, top_k=-1):
+  """The Psi-sampler's mixture on the tokens of one step.
+
+  Each token of `x_next` ([B, L] words or [B, L, d] states, the sampler's own
+  step to the noise level alpha_s) is kept with probability `kappa`. The
+  others are drawn afresh from the forward marginal q_s(. | x_hat) around a
+  word x_hat drawn from `log_posterior` ([B, L, V], the model's posterior of
+  the clean word; top_k > 0: among its top_k words). For discrete diffusion
+  this is Eq. 12 of the paper. For the continuous models it is our extension:
+  their steps too carry q_t(. | x) to q_s(. | x), which is all the proof that
+  the marginals are preserved needs (Suppl. A.2).
+  """
+  if top_k > 0:
+    kth = log_posterior.topk(top_k, dim=-1).values[..., -1:]
+    log_posterior = log_posterior.masked_fill(log_posterior < kth, -torch.inf)
+  x_hat = sample_categorical(log_posterior.exp())
+  fresh = model.q_xt(x_hat, alpha_s, use_pure_noise=False).to(x_next.dtype)
+  redraw = torch.rand(x_hat.shape, device=x_hat.device) >= kappa
+  if x_next.ndim == 3:
+    redraw = redraw.unsqueeze(-1)
+  return torch.where(redraw, fresh, x_next)
+
+
 # ----------------------------------------------------------
 # Sampler classes, actually used to generate
 # ----------------------------------------------------------
@@ -452,7 +490,9 @@ class AncestralSampler(Sampler):
   def __init__(self, use_float64=False,
                noise_removal='ancestral', steps_policy='full',
                temperature=1.0, posterior_decode=False,
-               posterior_decode_weight=1.0, last_step_evidence=0.0):
+               posterior_decode_weight=1.0, last_step_evidence=0.0,
+               psi=None):
+    self.psi = psi or Psi()
     self.use_float64 = use_float64
     self.noise_removal = noise_removal
     self.steps_policy = steps_policy
@@ -523,6 +563,14 @@ class AncestralSampler(Sampler):
     current_tokens = state.xt[:, state.start_idx:]
     log_probs_window = log_probs[:, state.start_idx:]
 
+    kappa = None if is_last_step else self.psi.kappa_t(alpha_t, alpha_s)
+    if kappa is not None:
+      # Psi-sampler: q_{0|t}(. | z_t, x_theta), from the words on display
+      # before the step moves them.
+      assert model.diffusion_type == 'uniform' and not self.posterior_decode
+      log_posterior, _ = uniform_posterior_x0(
+        log_probs_window, current_tokens, alpha_t, model.vocab_size)
+
     if self.posterior_decode:
       assert model.diffusion_type == 'uniform'
       log_posterior, log_probs_window = uniform_posterior_x0(
@@ -547,7 +595,11 @@ class AncestralSampler(Sampler):
         self, model, log_probs_window, current_tokens,
         alpha_s, alpha_t, is_last_step=is_last_step)
 
-    self._project_prefix(state.xt, state.prefix_tokens, 
+    if kappa is not None:
+      current_tokens[:] = psi_redraw(
+        model, current_tokens, log_posterior, alpha_s, kappa)
+
+    self._project_prefix(state.xt, state.prefix_tokens,
                          state.prefix_lengths)
     state.nfe += 1
     state.step_idx += 1
@@ -730,7 +782,8 @@ class SFMSampler(Sampler):
                slerp_float64, eps, temperature, p_nucleus,
                top_k,
                top_k_velocity,
-               invert_time_convention):
+               invert_time_convention, psi=None):
+    self.psi = psi or Psi()
     self.noise_removal = noise_removal
     self.velocity = velocity
     self.use_float64 = use_float64
@@ -846,6 +899,10 @@ class SFMSampler(Sampler):
 
     dt = self._get_step_size(model, state)
     x_new = utils.exp_map(x, dt * vel, self.eps)
+    if self.psi.kappa < 1:
+      _, alpha_s = model.noise(state.t_schedule[state.step_idx + 1])
+      x_new = psi_redraw(model, x_new, log_p_window, alpha_s.reshape(1, 1),
+                         self.psi.kappa, self.top_k_velocity)
     state.xt[:, state.start_idx:] = x_new.to(state.xt.dtype)
     self._project_prefix(
       state.xt, state.prefix_embeds, state.prefix_lengths)
@@ -1242,7 +1299,8 @@ class EFLMSampler(Sampler):
                top_k,
                top_k_velocity,
                invert_time_convention,
-               prior_cov):
+               prior_cov, psi=None):
+    self.psi = psi or Psi()
     self.noise_removal = noise_removal
     self.velocity = velocity
     self.use_float64 = use_float64
@@ -1452,6 +1510,10 @@ class EFLMSampler(Sampler):
         norm_factor=norm_factor,
         gt_method=state.gt_method,
       )
+    if self.psi.kappa < 1:
+      _, alpha_s = model.noise(state.t_schedule[state.step_idx + 1])
+      x_new = psi_redraw(model, x_new, log_p_window, alpha_s.reshape(1, 1),
+                         self.psi.kappa, self.top_k_velocity)
     state.xt[:, state.start_idx:] = x_new.to(state.xt.dtype)
     self._project_prefix(
       state.xt, state.prefix_embeds, state.prefix_lengths)
@@ -2096,8 +2158,115 @@ class LangFlowSampler(Sampler):
     state.step_idx += 1
     return state
 
+@dataclass(kw_only=True)
+class RePlaidState(BaseState):
+  # [B, L, d] z_t during sampling; [B, L] word ids after the readout.
+  xt: torch.Tensor
+  gammas: torch.Tensor                 # [steps] gamma on the uniform t grid 1 -> 0
+  start_idx: int
+  step_idx: int
+  nfe: int
+  done: bool
+  prefix_embeds: torch.Tensor = None   # [B, P, d] clean embeddings of the prefix
+  prompt: torch.Tensor = None          # [B, L] the words the prompt positions read
+  prompt_mask: torch.Tensor = None     # [B, L] bool
+
+
+class RePlaidSampler(Sampler):
+  """RePlaid's default sampler (Eq. 14; Plaid sample.py): the ancestral step
+  of the VDM posterior p(z_s | z_t) = q(z_s | z_t, e = e_theta) on a uniform t
+  grid from 1 to 0, then the readout of the logits at t = 0. `steps` counts
+  network evaluations: steps - 1 updates and the readout.
+
+  top_k_velocity = k > 0 restricts e_theta = x_theta E to the k likeliest
+  words (1: the argmax word's embedding), the analog of the flow samplers'."""
+
+  def __init__(self, noise_removal, use_float64, top_k_velocity, psi=None):
+    self.psi = psi or Psi()
+    self.noise_removal = noise_removal
+    self.use_float64 = use_float64
+    self.top_k_velocity = top_k_velocity
+
+  def init_state(self, model, num_samples, *,
+                 num_steps=None, eps=1e-5, prefix_tokens=None,
+                 prefix_lengths=None):
+    del eps  # the grid ends at t = 0, where gamma = gamma_0 is finite
+    self._validate_prefix_args(prefix_tokens, prefix_lengths)
+    if num_steps is None:
+      num_steps = model.config.sampler.steps
+    gammas, _ = model.noise.gamma(
+      torch.linspace(1.0, 0.0, num_steps, device=model.device))
+    xt = torch.randn(num_samples, model.num_tokens,
+                     model.backbone.embed_dim, device=model.device)
+    state = RePlaidState(xt=xt, gammas=gammas, start_idx=0, step_idx=0,
+                         nfe=0, done=False, prefix_tokens=prefix_tokens,
+                         prefix_lengths=prefix_lengths)
+    if prefix_tokens is not None:
+      state.prefix_embeds = model.backbone.get_sphere_embeddings(prefix_tokens)
+      self._project_prefix(xt, state.prefix_embeds, prefix_lengths)
+      state.start_idx = int(prefix_lengths.min())
+      state.prompt = F.pad(
+        prefix_tokens, (0, model.num_tokens - prefix_tokens.shape[1]))
+      state.prompt_mask = (torch.arange(model.num_tokens, device=model.device)
+                           < prefix_lengths[:, None])
+    return state
+
+  def step(self, model, state):
+    k = state.step_idx
+    gamma_t = state.gammas[k]
+    gamma = gamma_t.expand(len(state.xt))
+    log_p = model.forward(
+      xt=state.xt, sigma=gamma,
+      context=model.context(gamma, state.prompt, state.prompt_mask))
+    if self.use_float64:
+      log_p = log_p.to(torch.float64)
+    state.nfe += 1
+
+    if k == len(state.gammas) - 1:
+      if self.noise_removal == 'greedy':
+        tokens = log_p.argmax(dim=-1)
+      else:
+        tokens = sample_categorical(log_p.exp())
+      if state.prefix_tokens is not None:
+        self._project_prefix(tokens, state.prefix_tokens,
+                             state.prefix_lengths)
+      state.xt = tokens  # replace continuous [B, L, d] with int [B, L]
+      state.done = True
+      return state
+
+    log_p = log_p[:, state.start_idx:]
+    E = model.word_directions().to(log_p.dtype)  # [V, d]
+    if self.top_k_velocity > 0:
+      top_p, top_idx = torch.topk(log_p, self.top_k_velocity, dim=-1)
+      e_theta = torch.einsum(
+        'blk,blkd->bld', top_p.softmax(-1), F.embedding(top_idx, E))
+    else:
+      e_theta = log_p.exp() @ E
+
+    gamma_s = state.gammas[k + 1]
+    alpha_t = torch.sigmoid(-gamma_t).sqrt()
+    alpha_s = torch.sigmoid(-gamma_s).sqrt()
+    c = -torch.expm1(gamma_s - gamma_t)
+    z = state.xt[:, state.start_idx:].to(log_p.dtype)
+    z = ((1 - c) * alpha_s / alpha_t * z + c * alpha_s * e_theta
+         + (c * (1 - alpha_s ** 2)).sqrt() * torch.randn_like(z))
+    if self.psi.kappa < 1:
+      z = psi_redraw(model, z, log_p, alpha_s, self.psi.kappa,
+                     self.top_k_velocity)
+    state.xt[:, state.start_idx:] = z.to(state.xt.dtype)
+    self._project_prefix(state.xt, state.prefix_embeds, state.prefix_lengths)
+    state.step_idx += 1
+    return state
+
+
 def get_sampler(config):
   s = config.sampler
+  psi = Psi(kappa=s.get('psi_kappa', 1.0), eta=s.get('psi_eta', 0.0))
+
+  if s.predictor == 'replaid':
+    return RePlaidSampler(noise_removal=s.noise_removal,
+                          use_float64=s.use_float64,
+                          top_k_velocity=s.top_k_velocity, psi=psi)
 
   if s.predictor == 'langflow':
     return LangFlowSampler(noise_removal=s.noise_removal,
@@ -2115,7 +2284,7 @@ def get_sampler(config):
       temperature=s.temperature,
       posterior_decode=s.get('posterior_decode', False),
       posterior_decode_weight=s.get('posterior_decode_weight', 1.0),
-      last_step_evidence=s.get('last_step_evidence', 0.0))
+      last_step_evidence=s.get('last_step_evidence', 0.0), psi=psi)
 
   if s.predictor == 'ar':
     return ARSampler(
@@ -2134,7 +2303,7 @@ def get_sampler(config):
       p_nucleus=s.p_nucleus, top_k=s.top_k,
       top_k_velocity=s.top_k_velocity,
       invert_time_convention=config.algo.invert_time_convention,
-      prior_cov=config.algo.prior_cov)
+      prior_cov=config.algo.prior_cov, psi=psi)
 
   if s.predictor == 'sfm':
     return SFMSampler(noise_removal=s.noise_removal,
@@ -2143,7 +2312,7 @@ def get_sampler(config):
       eps=config.algo.eps, temperature=s.temperature,
       p_nucleus=s.p_nucleus, top_k=s.top_k,
       top_k_velocity=s.top_k_velocity,
-      invert_time_convention=config.algo.invert_time_convention)
+      invert_time_convention=config.algo.invert_time_convention, psi=psi)
 
   if s.predictor == 'hflm':
     return HFLMSampler(noise_removal=s.noise_removal,

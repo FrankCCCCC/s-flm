@@ -1,0 +1,9 @@
+predictor: replaid        # RePlaid's default: the DDPM ancestral step (Eq. 14) on a uniform t grid, then the argmax at t = 0
+steps: 1024               # network evaluations: steps - 1 updates and the readout
+noise_removal: greedy     # the readout: greedy (argmax, the paper's) / ancestral (sample)
+use_float64: true
+top_k_velocity: -1        # e_theta = x_theta E over the k likeliest words (-1 = all, the paper's; 1 = the argmax word's embedding)
+p_nucleus: 1.0            # read by the trainer; this sampler has no nucleus filter
+psi_kappa: 1.0            # Psi-sampler: probability a token keeps the sampler's own step, else it is drawn afresh from q_s(. | x_hat), x_hat ~ x_theta over those words; 1 = the plain sampler
+num_sample_batches: 2
+num_sample_log: 2

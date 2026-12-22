@@ -9,5 +9,7 @@ temperature: 1.0
 posterior_decode: False   # uniform diffusion: the temperature and the greedy last step act on log x_theta + w * log( q(x_t = k | x_0 = k) / q(x_t = j | x_0 = k) ) [k = the word on display, j != k] (samplers.uniform_posterior_x0)
 posterior_decode_weight: 1.0   # w of posterior_decode: 1 = the posterior of x_0, 0 = x_theta alone
 last_step_evidence: 0.0   # w: uniform diffusion, temperature 1, standard decode: the greedy last step takes the argmax of log x_theta + w * log( q(x_t = k | x_0 = k) / q(x_t = j | x_0 = k) ) [k = the word on display, j != k]
+psi_kappa: 1.0   # uniform diffusion, Psi-sampler (Duo chapter II, Eq. 12): probability a token keeps the ancestral step, else it is drawn afresh from q_s(. | x_hat), x_hat ~ q(x_0 | x_t, x_theta); 1 = the ancestral sampler
+psi_eta: 0.0   # > 0: the paper's ReMDM-equivalent rescale schedule instead of a constant kappa, kappa_t = 1 - eta * min(1 / (1 - alpha_s), 1 / alpha_t) (0.05 recommended for text)
 num_sample_batches: 2
 num_sample_log: 2

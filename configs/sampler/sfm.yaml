@@ -7,5 +7,6 @@ p_nucleus: 1.0
 top_k: -1
 top_k_velocity: -1  # top-k for velocity computation (-1 = use all vocab)
 temperature: 1.0
+psi_kappa: 1.0  # Psi-sampler, our extension of Duo chapter II, Eq. 12: probability a token keeps the Euler step, else it is drawn afresh from q_s(. | x_hat), x_hat ~ the posterior over the top_k_velocity words; 1 = the plain sampler
 num_sample_batches: 2
 num_sample_log: 2
