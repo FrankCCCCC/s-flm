@@ -15,13 +15,18 @@ steps with both samplers (eval/step-<N>_e<i>_s<n>): does self-correction reach a
 ORCHESTRATION ONLY -- calls scripts/{train,sample}/sudoku/<method>.sh. Idempotent: a cell whose last e2 result exists
 or whose job is queued is skipped; a resubmitted OUTPUT_DIR resumes from checkpoints/last.ckpt.
 
-Usage:  python sweep.py --stage {1,gamma,few} [--only SUBSTR] [--dry-run]
+Stage `psi` (eval only, 2026-12-19; setup.md Evaluations 3 / 4) scores every cell's SCORE_AT checkpoints with the
+Psi-sampler on top of both samplers (e3 = e1 + Psi, e4 = e2 + Psi) at every PSI setting and sampling-step count
+(eval/step-<N>_e<3|4>_<setting>[_s<n>]).
+
+Usage:  python sweep.py --stage {1,gamma,few,psi} [--only SUBSTR] [--dry-run]
 """
 import argparse
 import glob
 import os
 import subprocess
 import textwrap
+import time
 
 from simple_slurm import Slurm
 
@@ -32,9 +37,13 @@ SFM_HOME = '/share/desa/nfs02/sc3379/sfm_home'
 OUT = f'{SFM_HOME}/outputs/{PROJECT}'
 BASE = f'{SFM_HOME}/outputs/baselines_self_corr_pretrain_sudoku'   # m-<method>_arm-ctrl_s-<seed>/checkpoints/*-20000.ckpt
 CACHE = '/share/desa/nfs02/sc3379/workspace/research/s-flm/data_cache'
-# desa Ampere only, like the pretrain experiment (the 2080 Ti runs other attention kernels)
-SBATCH = dict(partition='desa', exclude='desa-compute-01', gres='gpu:1', ntasks=1, cpus_per_task=1, mem='24G',
-              requeue=True)
+# Ampere only, like the pretrain experiment (the 2080 Ti runs other attention kernels). user 2026-12-19 (RePlaid,
+# stage psi): the desa A6000s are kept for large models, any other free GPU of the cluster may be used: the 24 GB
+# Ampere cards of the gpu partition (the earlier cells ran on desa's A5000 / A6000). That partition is preemptible: a
+# requeued job resumes from its last checkpoint and skips the evals it has. yu-compute-01 cannot read
+# /share/desa/nfs02: a job that lands there ends at once, without a log.
+SBATCH = dict(partition='gpu', constraint='3090|a5000', exclude='yu-compute-01', gres='gpu:1', ntasks=1,
+              cpus_per_task=1, mem='24G', requeue=True)
 
 STEPS = 10000
 SCORE_AT = (5000, 10000)
@@ -46,7 +55,14 @@ METHODS = {   # script stem, training knobs (LR comes from the cell), (e1, e2) s
   'duo': ('duo', '', ('TEMPERATURE=1.0 NOISE_REMOVAL=greedy', 'TEMPERATURE=1e-3 NOISE_REMOVAL=greedy')),
   'sfm': ('sfm_truncated_adaptive', '', ('VELOCITY=exact TOPK_VELOCITY=-1', 'VELOCITY=exact TOPK_VELOCITY=1')),
   'eflm': ('eflm_rescale_auto', EFLM, (f'{EFLM} VELOCITY=exact TOPK_VELOCITY=-1', f'{EFLM} VELOCITY=exact TOPK_VELOCITY=1')),
+  # user 2026-12-19: RePlaid, every parameter group at the fine-tune LR like the other models (pretrained with its
+  # embeddings and schedule at 1e-2); e1 / e2 = its DDPM sampler with e_theta over the vocabulary / the argmax word
+  'replaid': ('replaid', 'EMBED_LR=3e-4', ('TOPK_VELOCITY=-1', 'TOPK_VELOCITY=1')),
 }
+# Psi-sampler settings (setup.md Evaluations 3 / 4): eval-dir suffix -> sampler knobs. A constant kappa_t for every
+# model; DUO also the paper's rescale schedule.
+PSI = {f'k{k}': f'PSI_KAPPA={k}' for k in ('0.99', '0.95', '0.9', '0.8')}
+PSI_DUO = {'eta0.05': 'PSI_ETA=0.05'}
 GAMMA = {'sc': 1.0, 'sc-g0.9': 0.9, 'sc-g0.5': 0.5}   # arm -> share of each micro-batch on the self-correction bridge
 STAGES = {
   # HBFM's best fine-tune recipe (3e-4, cosine ending at 10k) on all three baselines, against the same schedule with
@@ -57,6 +73,7 @@ STAGES = {
   'gamma': [(m, arm, '3e-4', s) for m in METHODS for arm in ('sc-g0.9', 'sc-g0.5') for s in SEEDS],
 }
 STAGES['few'] = STAGES['1'] + STAGES['gamma']   # every cell
+STAGES['psi'] = STAGES['few']
 
 
 def sc_knobs(arm):
@@ -71,9 +88,11 @@ def tag_of(method, arm, lr, seed):
 
 
 def init_ckpt(method, seed):
-  found = glob.glob(f'{BASE}/m-{method}_arm-ctrl_s-{seed}/checkpoints/*-20000.ckpt')
-  assert len(found) == 1, found
-  return found[0]
+  """The pretrain experiment's ctrl checkpoint at 20k, once written (older than 2 minutes); None before."""
+  found = [p for p in glob.glob(f'{BASE}/m-{method}_arm-ctrl_s-{seed}/checkpoints/*-20000.ckpt')
+           if time.time() - os.path.getmtime(p) > 120]
+  assert len(found) <= 1, found
+  return found[0] if found else None
 
 
 def header(tag):
@@ -89,24 +108,31 @@ def header(tag):
     ''')
 
 
-def eval_dir(step, i, n):
-  return f'step-{step}_e{i}' if n == 180 else f'step-{step}_e{i}_s{n}'
+def eval_dir(step, i, n, psi=''):
+  """psi: the Psi setting's suffix; Evaluations 3 / 4 are samplers 1 / 2 with it."""
+  e = f'step-{step}_e{i + 2}_{psi}' if psi else f'step-{step}_e{i}'
+  return e if n == 180 else f'{e}_s{n}'
 
 
-def evals_text(method, tdir, steps, sampling):
-  """Both samplers on each checkpoint at each sampling-step count, then DONE."""
+def psi_settings(method):
+  return {**PSI, **(PSI_DUO if method == 'duo' else {})}
+
+
+def evals_text(method, tdir, steps, sampling, psi=('',)):
+  """Both samplers on each checkpoint at each sampling-step count (and each Psi setting of `psi`), then DONE."""
   stem, _, evals = METHODS[method]
   text = ''
   for step in steps:
     for i, ev in enumerate(evals, 1):
-      for n in sampling:
-        e = eval_dir(step, i, n)
-        text += textwrap.dedent(f'''\
-          [ -f {tdir}/eval/{e}/results.json ] || {{ echo "[$(date)] EVAL {e}"; \\
-            {ev} STEPS={n} SEED=1 DIFFICULTY=hard CACHE_DIR={CACHE} CKPT_PATH=$(ls {tdir}/checkpoints/*-{step}.ckpt) \\
-            OUTPUT_DIR={tdir}/eval/{e} DEVICES=1 \\
-            bash -c "$(cat scripts/sample/sudoku/{stem}.sh)" scripts/sample/sudoku/{stem}.sh; }}
-          ''')
+      for p in psi:
+        for n in sampling:
+          e = eval_dir(step, i, n, p)
+          text += textwrap.dedent(f'''\
+            [ -f {tdir}/eval/{e}/results.json ] || {{ echo "[$(date)] EVAL {e}"; \\
+              {ev} {psi_settings(method).get(p, '')} STEPS={n} SEED=1 DIFFICULTY=hard CACHE_DIR={CACHE} \\
+              CKPT_PATH=$(ls {tdir}/checkpoints/*-{step}.ckpt) OUTPUT_DIR={tdir}/eval/{e} DEVICES=1 \\
+              bash -c "$(cat scripts/sample/sudoku/{stem}.sh)" scripts/sample/sudoku/{stem}.sh; }}
+            ''')
   return text + 'echo "[$(date)] DONE"\n'
 
 
@@ -131,19 +157,28 @@ def main():
   n = 0
   for method, arm, lr, seed in STAGES[args.stage]:
     tag = tag_of(method, arm, lr, seed)
-    few = args.stage == 'few'
-    name, tdir = f'{PROJECT}_{tag}' + '_few' * few, f'{OUT}/{tag}'
-    done = [f'{tdir}/eval/{eval_dir(step, i, n)}/results.json' for step in (SCORE_AT if few else SCORE_AT[-1:])
-            for i in (1, 2) for n in (FEW if few else (180,))]
+    few, psi = args.stage == 'few', args.stage == 'psi'
+    name, tdir = f'{PROJECT}_{tag}' + '_few' * few + '_psi' * psi, f'{OUT}/{tag}'
+    settings = tuple(psi_settings(method)) if psi else ('',)
+    done = [f'{tdir}/eval/{eval_dir(step, i, n, p)}/results.json'
+            for step in (SCORE_AT if few or psi else SCORE_AT[-1:]) for i in (1, 2) for p in settings
+            for n in (FEW if few else FEW + (180,) if psi else (180,))]
     if args.only not in name or name in active or all(map(os.path.exists, done)):
       continue
-    text = (header(tag) + evals_text(method, tdir, SCORE_AT, FEW) if few
-            else body(method, arm, lr, seed, tdir))
+    if few or psi:
+      if not glob.glob(f'{tdir}/checkpoints/*-{SCORE_AT[-1]}.ckpt'):
+        continue   # not trained yet
+      text = header(tag) + evals_text(method, tdir, SCORE_AT, FEW + (180,) * psi, settings)
+    elif init_ckpt(method, seed) is None:
+      continue   # its init, the pretrain experiment's ctrl run, is not trained yet
+    else:
+      text = body(method, arm, lr, seed, tdir)
     n += 1
     if args.dry_run:
       print(f'  [dry] {name}\n{textwrap.indent(text, "      ")}')
       continue
-    slurm = Slurm(job_name=name, time='2:00:00' if few else '24:00:00', output=f'{LOGS}/{name}_%j.log', **SBATCH)
+    slurm = Slurm(job_name=name, time='2:00:00' if few else '12:00:00' if psi else '24:00:00',
+                  output=f'{LOGS}/{name}_%j.log', **SBATCH)
     print(f'  submitted {name}: job {slurm.sbatch(text)}')
   print(f'stage {args.stage}: {n} jobs')
 
