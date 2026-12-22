@@ -13,6 +13,7 @@ DEVICES="${DEVICES:-1}"
 STEPS="${STEPS:-180}"
 VELOCITY="${VELOCITY:-exact}"         # sample / exact
 TOPK_VELOCITY="${TOPK_VELOCITY:--1}"  # 1 = top-1, -1 = full vocab (no top-k)
+PSI_KAPPA="${PSI_KAPPA:-1.0}"         # Psi-sampler: probability a token keeps the sampler's own step (sampler.psi_kappa); 1 = the plain sampler
 SELF_COND="${SELF_COND:-false}"      # self-conditioning; must match training
 
 GLOBAL_BS=256
@@ -41,6 +42,7 @@ python -u -m main \
     sampler.noise_removal=greedy \
     sampler.velocity="${VELOCITY}" \
     sampler.top_k_velocity="${TOPK_VELOCITY}" \
+    sampler.psi_kappa="${PSI_KAPPA}" \
     sampler.steps="${STEPS}" \
     sudoku.batch_size=64 \
     loader.eval_batch_size=64 \

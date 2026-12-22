@@ -19,6 +19,7 @@ SEED="${SEED:-1}"                      # seed of the ppl_eval pass (the (t, nois
 STEPS="${STEPS:-180}"
 VELOCITY="${VELOCITY:-exact}"         # sample / exact
 TOPK_VELOCITY="${TOPK_VELOCITY:--1}"  # 1 = top-1, -1 = full vocab (no top-k)
+PSI_KAPPA="${PSI_KAPPA:-1.0}"         # Psi-sampler: probability a token keeps the sampler's own step (sampler.psi_kappa); 1 = the plain sampler
 SELF_COND="${SELF_COND:-false}"      # self-conditioning; must match training
 RHO="${RHO:-1.0}"                    # fixed embedding norm R; must match training
 TAU_MAX="${TAU_MAX:-1.455}"            # autonomous-clock horizon; must match training
@@ -52,6 +53,7 @@ python -u -m main \
     sampler.noise_removal=greedy \
     sampler.velocity="${VELOCITY}" \
     sampler.top_k_velocity="${TOPK_VELOCITY}" \
+    sampler.psi_kappa="${PSI_KAPPA}" \
     sampler.steps="${STEPS}" \
     loader.global_batch_size=256 \
     loader.eval_batch_size=64 \

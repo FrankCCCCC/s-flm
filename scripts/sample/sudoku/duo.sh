@@ -13,6 +13,8 @@ DEVICES="${DEVICES:-1}"
 STEPS="${STEPS:-180}"
 TEMPERATURE="${TEMPERATURE:-1.0}"     # divides the logits; ~0 (e.g. 1e-3) puts the prediction on its top word, the analog of top_k_velocity=1
 NOISE_REMOVAL="${NOISE_REMOVAL:-ancestral}"   # last step: ancestral (sample) / greedy (argmax)
+PSI_KAPPA="${PSI_KAPPA:-1.0}"         # Psi-sampler: probability a token keeps the ancestral step (sampler.psi_kappa); 1 = the ancestral sampler
+PSI_ETA="${PSI_ETA:-0.0}"             # > 0: the Psi paper's rescale schedule instead of a constant kappa (sampler.psi_eta)
 
 cd "${REPO_ROOT}"
 
@@ -29,6 +31,8 @@ python -u -m main \
     sampler.steps="${STEPS}" \
     sampler.noise_removal="${NOISE_REMOVAL}" \
     sampler.temperature="${TEMPERATURE}" \
+    sampler.psi_kappa="${PSI_KAPPA}" \
+    sampler.psi_eta="${PSI_ETA}" \
     sudoku.batch_size=64 \
     loader.eval_batch_size=64 \
     loader.num_workers=4 \
