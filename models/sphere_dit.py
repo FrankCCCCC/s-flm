@@ -53,6 +53,12 @@ class SphereDiT(nn.Module, huggingface_hub.PyTorchModelHubMixin):
       raise ValueError(self.init_mode)
 
     self.in_proj = nn.Linear(embed_dim, dim) if embed_dim != dim else None
+    # RePlaid (App. S): the prompt is never noised, so its words read their own
+    # table at the hidden width instead of the diffusion embedding.
+    self.prompt_embed = None
+    if config.model.get('prompt_embed', False):
+      self.prompt_embed = nn.Embedding(vocab_size, dim)
+      nn.init.normal_(self.prompt_embed.weight, std=0.02)
 
     self.self_conditioning = getattr(
       config.algo, 'self_conditioning', False)
@@ -276,6 +282,9 @@ class SphereDiT(nn.Module, huggingface_hub.PyTorchModelHubMixin):
     x = xt  # [B, L, embed_dim]
     if self.in_proj is not None:
       x = self.in_proj(x)
+    if self.prompt_embed is not None and context.prompt_mask is not None:
+      x = torch.where(context.prompt_mask[..., None],
+                      self.prompt_embed(context.prompt), x)
     lf = context if hasattr(context, 'z_sc') else None
 
     if self.self_conditioning and lf is not None:

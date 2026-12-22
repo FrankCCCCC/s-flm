@@ -1,0 +1,13 @@
+name: replaid
+diffusion_type: gaussian
+backbone: sphere-dit
+parameterization: mean
+time_conditioning: True       # gamma_t is the time signal
+loss_type: elbo               # the VDM NELBO: prior KL + reconstruction CE at t = 0 + diffusion term (RePlaid Eq. 4)
+T: 0
+causal_attention: False
+adaLN: True
+embed_lr: 1e-2                # LR of the word embeddings and of the noise schedule (Table 9); the rest trains at optim.lr
+endpoint_weight_decay: 0.1    # weight decay of the schedule's endpoints gamma_0, gamma_1 (Table 9)
+output_prior_warmup_steps: 5000  # the output prior's weight rises linearly from 0 to 1 over these training steps (Plaid Sec. 3.3); 0 = 1 from the start (fine-tuning)
+split_ema: 0.997              # decay of the running loss moments that set the reconstruction / diffusion split of the batch (Alg. 1)

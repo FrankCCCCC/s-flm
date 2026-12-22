@@ -857,6 +857,223 @@ class LangFlow(trainer_base.Diffusion):
     return loss
 
 
+@dataclass
+class RePlaidContext:
+  alpha: torch.Tensor                       # [B, 1, 1] of z_t = alpha e + sigma eps
+  sigma: torch.Tensor                       # [B, 1, 1]
+  prompt: torch.Tensor | None = None        # [B, L] words, read at prompt_mask
+  prompt_mask: torch.Tensor | None = None   # [B, L] bool: the positions that are never noised
+  r: float = 1.0                            # output-prior ramp
+  z_t: torch.Tensor | None = None           # the state before forward() rescales it
+
+
+class RePlaid(trainer_base.Diffusion):
+  """RePlaid (Yang et al., 2026: Plaid, Gulrajani & Hashimoto, 2023, on the
+  discrete-diffusion DiT), without self-conditioning.
+
+  Variance-preserving Gaussian diffusion z_t = alpha_t e + sigma_t eps on
+  unit-norm word embeddings e of a few dimensions (model.embed_dim), under the
+  learned schedule gamma(t) = log(sigma_t^2 / alpha_t^2) (noise=learned-gamma).
+  The denoiser x_theta = softmax(logits + output prior) predicts the clean
+  embedding as e_theta = x_theta E. It is trained on the NELBO (Eq. 4),
+
+      prior KL + reconstruction CE at t = 0 - SNR'(t)/2 ||e_theta - e||^2,
+
+  each sequence scoring the reconstruction or the diffusion term (Alg. 1).
+  The backbone is conditioned on gamma_t through its adaLN; a prompt reads its
+  own embedding table (model.prompt_embed, App. S).
+  """
+
+  def __init__(self, config, tokenizer):
+    super().__init__(config, tokenizer)
+    # Alg. 1: running first and second moments of the reconstruction and of
+    # the diffusion loss, then their bias correction; they set the batch split.
+    self.register_buffer(
+      'loss_moments', torch.full((5,), 1e-8, dtype=torch.float64))
+    self._validate_configuration()
+
+  def _validate_configuration(self):
+    super()._validate_configuration()
+    assert self.config.noise.type == 'learned-gamma', \
+      'RePlaid requires noise=learned-gamma.'
+    assert self.config.model.type == 'sphere-dit', \
+      'RePlaid requires the sphere-dit backbone.'
+
+  def _param_groups(self):
+    # Table 9: the word embeddings and the noise schedule train at their own
+    # LR; weight decay only on the schedule's endpoints.
+    noise, lr = self.noise, self.config.algo.embed_lr
+    fast = [self.backbone.sphere_embed.weight, noise.W1, noise.b1, noise.W2]
+    ends = [noise.gamma_0, noise.gamma_1]
+    rest = [p for p in self.backbone.parameters()
+            if p is not self.backbone.sphere_embed.weight]
+    return [{'params': rest},
+            {'params': fast, 'lr': lr, 'weight_decay': 0.0},
+            {'params': ends, 'lr': lr,
+             'weight_decay': self.config.algo.endpoint_weight_decay}]
+
+  def _embed_table(self):
+    """[V, d] the words' unit-norm embeddings."""
+    return utils.sphere_normalize(self.backbone.sphere_embed.weight)
+
+  @property
+  def word_embedding(self):
+    return self.backbone.sphere_embed.weight
+
+  def word_directions(self):
+    """[V, d] the words' embeddings, no gradient."""
+    return self._embed_table().detach()
+
+  def _embed_target(self, target):
+    """A self-correction target: words ([B, L] ids) or raw embeddings
+    ([B, L, d]), normalized like a word's."""
+    if target.is_floating_point():
+      return utils.sphere_normalize(target)
+    return self.backbone.get_sphere_embeddings(target)
+
+  def context(self, gamma, prompt=None, prompt_mask=None, r=1.0):
+    """forward()'s context at the noise levels gamma ([B])."""
+    return RePlaidContext(
+      alpha=torch.sigmoid(-gamma).sqrt()[:, None, None],
+      sigma=torch.sigmoid(gamma).sqrt()[:, None, None],
+      prompt=prompt, prompt_mask=prompt_mask, r=r)
+
+  def q_xt(self, x, alpha_t, use_pure_noise, valid_tokens=None, target=None):
+    """z_t = alpha_t e + sigma_t eps with sigma_t^2 = 1 - alpha_t^2, or the
+    prior's draw N(0, I); e embeds `target` (self-correction) or x. The
+    prompt stays clean."""
+    e_clean = self.backbone.get_sphere_embeddings(x)
+    z = torch.randn_like(e_clean)
+    if not use_pure_noise:
+      alpha_t = alpha_t.reshape(-1, 1, 1)
+      e = e_clean if target is None else self._embed_target(target)
+      z = (alpha_t * e + (1 - alpha_t ** 2).sqrt() * z).to(e_clean.dtype)
+    if valid_tokens is not None:
+      z = torch.where(valid_tokens.bool().unsqueeze(-1), z, e_clean)
+    return z
+
+  def forward(self, *, x0=None, xt=None, sigma=None, context=None):
+    # Plaid Sec. 3.6: the backbone reads z_t rescaled to unit variance per
+    # dimension (the words have norm 1).
+    context.z_t = xt
+    scale = (context.alpha ** 2 / xt.shape[-1] + context.sigma ** 2).rsqrt()
+    return super().forward(x0=x0, xt=(xt * scale).to(xt.dtype), sigma=sigma,
+                           context=context)
+
+  def _process_model_output(self, model_output, xt, sigma, context=None):
+    """log x_theta. The logits are a residual on the output prior (Plaid
+    Sec. 3.3): log q(z_t | x = v) = (alpha_t / sigma_t^2) <z_t, e_v> + const
+    for unit-norm words, ramped in by context.r."""
+    del xt, sigma
+    with torch.autocast('cuda', enabled=False):
+      prior = (context.r * context.alpha / context.sigma ** 2).float() * (
+        context.z_t.float() @ self._embed_table().float().T)
+      return (model_output.float() + prior).log_softmax(-1)
+
+  def _prior_ramp(self):
+    w = self.config.algo.output_prior_warmup_steps
+    return 1.0 if w <= 0 else min(1.0, self.global_step / w)
+
+  def _state(self, x0, valid_tokens, t, pure_noise):
+    """forward()'s inputs for z_t of x0 (pure_noise: the prior's draw), the
+    prompt pinned clean."""
+    gamma, _ = self.noise.gamma(torch.full((len(x0),), t, device=x0.device))
+    context = self.context(gamma, x0, ~valid_tokens.bool(), self._prior_ramp())
+    xt = self.q_xt(x0, context.alpha, use_pure_noise=pure_noise,
+                   valid_tokens=valid_tokens)
+    return dict(xt=xt, sigma=gamma, context=context)
+
+  def _sampler_start(self, x0, valid_tokens):
+    return self._state(x0, valid_tokens, 1.0, pure_noise=True)
+
+  def _self_correction_start(self, x0, valid_tokens):
+    s = self.config.training.self_correction_origin_t
+    return self._state(x0, valid_tokens, min(s, 1.0), pure_noise=s >= 1)
+
+  def _num_reconstruction(self, B, train_mode):
+    """Alg. 1: the reconstruction term's share of the batch is its share of
+    the two losses' running standard deviations (validation: one sequence in
+    eight, as Plaid)."""
+    if not train_mode:
+      return max(B // 8, 1)
+    m_r, q_r, m_d, q_d = (
+      self.loss_moments[:4] / self.loss_moments[4]).tolist()
+    std_r = max(q_r - m_r ** 2, 0.0) ** 0.5
+    std_d = max(q_d - m_d ** 2, 0.0) ** 0.5
+    return min(max(round(B * std_r / (1e-8 + std_r + std_d)), 1), B - 1)
+
+  def prior_loss(self):
+    """KL(q(z_1 | x) || N(0, I)) per token, for unit-norm words."""
+    gamma_1 = self.noise.gamma_1.double()
+    sigma_sq = torch.sigmoid(gamma_1)
+    return 0.5 * (torch.sigmoid(-gamma_1) + self.backbone.embed_dim * (
+      sigma_sq - 1 - sigma_sq.log()))
+
+  def nll_per_token(self, log_x_theta, x0, gamma, dgamma, recon):
+    """[B, L]: the reconstruction CE on the `recon` sequences (t = 0), the
+    diffusion term -SNR'(t)/2 ||e_theta - e||^2 with SNR = exp(-gamma) on
+    the others."""
+    with torch.autocast('cuda', enabled=False):
+      E = self._embed_table().float()
+      sq_err = (E[x0] - log_x_theta.exp() @ E).square().sum(-1).double()
+    ce = -log_x_theta.gather(-1, x0.unsqueeze(-1)).squeeze(-1).double()
+    diffusion = 0.5 * (dgamma * torch.exp(-gamma)).unsqueeze(-1) * sq_err
+    return torch.where(recon.unsqueeze(-1), ce, diffusion)
+
+  def nll(self, x0, output_tokens, context,
+          current_accumulation_step=None, train_mode=False,
+          valid_tokens=None):
+    del output_tokens
+    B = len(x0)
+    n_recon = self._num_reconstruction(B, train_mode)
+    recon = torch.zeros(B, dtype=torch.bool, device=x0.device)
+    recon[torch.randperm(B, device=x0.device)[:n_recon]] = True
+    t = self._sample_t(B, current_accumulation_step).masked_fill(recon, 0.0)
+
+    shape, slope = self.noise.shape(t)
+    twice_loss = {}  # per sequence, set once the loss is known
+    if shape.requires_grad:
+      # The schedule's shape minimises the loss's variance (VDM App. I.2,
+      # Plaid train.py): its gradient is that of E[L_t^2], 2 L_t dL_t.
+      for tensor in (shape, slope):
+        tensor.register_hook(lambda grad: grad * twice_loss['value'])
+    gamma_0, gamma_1 = self.noise.gamma_0.double(), self.noise.gamma_1.double()
+    gamma = gamma_0 + (gamma_1 - gamma_0) * shape
+    dgamma = (gamma_1 - gamma_0) * slope
+    rows = context.self_correction_rows
+    if (rows is not None
+        and not self.config.training.self_correction_fit_schedule):
+      gamma = torch.where(rows, gamma.detach(), gamma)
+      dgamma = torch.where(rows, dgamma.detach(), dgamma)
+
+    replaid_context = self.context(
+      gamma, x0, None if valid_tokens is None else ~valid_tokens.bool(),
+      self._prior_ramp() if train_mode else 1.0)
+    xt = self.q_xt(x0, replaid_context.alpha, use_pure_noise=False,
+                   valid_tokens=valid_tokens, target=context.bridge_target)
+    log_x_theta = self.forward(
+      x0=x0, xt=xt, sigma=gamma, context=replaid_context)
+    utils.print_nans(log_x_theta, 'model_output')
+    loss = self.nll_per_token(log_x_theta=log_x_theta, x0=x0, gamma=gamma,
+                              dgamma=dgamma, recon=recon)
+
+    valid = (torch.ones_like(loss) if valid_tokens is None
+             else valid_tokens.to(loss.dtype))
+    per_seq = ((loss * valid).sum(-1) / valid.sum(-1).clamp(min=1)).detach()
+    twice_loss['value'] = 2 * per_seq.masked_fill(recon, 0.0)
+    if train_mode:
+      self.loss_moments.lerp_(torch.stack([
+        per_seq[recon].mean(), per_seq[recon].square().mean(),
+        per_seq[~recon].mean(), per_seq[~recon].square().mean(),
+        per_seq.new_ones(())]), 1 - self.config.algo.split_ema)
+      self.log_dict({'trainer/gamma_0': gamma_0, 'trainer/gamma_1': gamma_1,
+                     'trainer/reconstruction_share': n_recon / B},
+                    on_step=True, on_epoch=False)
+    # Each term is a mean over its own sequences; _loss takes one over all.
+    share = torch.where(recon, B / n_recon, B / (B - n_recon))
+    return (loss * share.unsqueeze(-1) + self.prior_loss()).float(), t
+
+
 class HFLM(SelfConditioning, trainer_base.Diffusion):
   def __init__(self, config, tokenizer):
     super().__init__(config, tokenizer)

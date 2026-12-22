@@ -489,6 +489,54 @@ class UnifInfoSchedule(NoiseSchedule):
     return torch.zeros_like(t)
 
 
+class LearnedGamma(NoiseSchedule):
+  """Learned schedule over gamma = log(sigma^2 / alpha^2) (VDM; Plaid Sec. 2.4,
+  RePlaid Sec. 2), clean at t = 0:
+
+      gamma(t) = gamma_0 + (gamma_1 - gamma_0) * shape(t),
+      alpha_t^2 = sigmoid(-gamma(t)),  sigma_t^2 = sigmoid(gamma(t)).
+
+  The loss trains the endpoints gamma_0 < gamma_1; `shape`, an increasing map
+  of [0, 1] onto itself (Plaid's network: lib/models.py, NoiseSchedule), is
+  trained to minimise the loss's variance (algo.RePlaid.nll). Computed in
+  float64, as Plaid.
+  """
+
+  def __init__(self, gamma_0, gamma_1, hidden=1024):
+    super().__init__()
+    self.gamma_0 = torch.nn.Parameter(torch.tensor(float(gamma_0)))
+    self.gamma_1 = torch.nn.Parameter(torch.tensor(float(gamma_1)))
+    self.W1 = torch.nn.Parameter(torch.randn(hidden, 1))
+    self.b1 = torch.nn.Parameter(torch.randn(hidden))
+    self.W2 = torch.nn.Parameter(torch.randn(1, hidden))
+
+  def shape(self, t):
+    """(shape(t), shape'(t)), shaped like t."""
+    W1 = F.softplus(self.W1.double())[:, 0]
+    W2 = 0.01 * F.softplus(self.W2.double())[0]
+
+    def net(t):  # increasing in t: positive weights around a tanh
+      h = torch.tanh((t.double().unsqueeze(-1) - 0.5) * W1 + self.b1.double())
+      return h @ W2, (1 - h ** 2) @ (W1 * W2)
+
+    ends, _ = net(torch.tensor([0.0, 1.0], device=W1.device))
+    value, slope = net(t)
+    return (value - ends[0]) / (ends[1] - ends[0]), slope / (ends[1] - ends[0])
+
+  def gamma(self, t):
+    """(gamma(t), gamma'(t))."""
+    shape, slope = self.shape(t)
+    span = (self.gamma_1 - self.gamma_0).double()
+    return self.gamma_0.double() + span * shape, span * slope
+
+  def alpha_t(self, t):
+    return torch.sigmoid(-self.gamma(t)[0]).sqrt()
+
+  def alpha_prime_t(self, t):
+    gamma, slope = self.gamma(t)
+    return -0.5 * torch.sigmoid(-gamma).sqrt() * torch.sigmoid(gamma) * slope
+
+
 def get_noise(config):
   noise_config = config.noise
   # One truncation knob per clock: tau_max (autonomous), alpha_max (others).
@@ -506,6 +554,8 @@ def get_noise(config):
       q_clip=noise_config.q_clip,
       H_inf_init=noise_config.H_inf_init)
     return noise
+  if noise_config.type == 'learned-gamma':
+    return LearnedGamma(noise_config.gamma_0, noise_config.gamma_1)
   if noise_config.type == 'log-linear':
     noise = LogLinear(noise_config.eps)
   elif noise_config.type == 'cosine-squared':

@@ -285,6 +285,11 @@ class TrainerBase(L.LightningModule):
     return itertools.chain(self.backbone.parameters(),
                            self.noise.parameters())
 
+  def _param_groups(self):
+    """AdamW's parameters: one group at optim.lr, unless a model gives some
+    of them their own lr / weight_decay (RePlaid)."""
+    return self._get_parameters()
+
   def _eval_mode(self):
     if self.ema:
       self.ema.store(self._get_parameters())
@@ -566,7 +571,7 @@ class TrainerBase(L.LightningModule):
                   f'AdamW on {len(optimizer.param_groups[1]["params"])} other tensors')
     elif self.config.optim.name == 'adamw':
       optimizer = torch.optim.AdamW(
-      self._get_parameters(),
+      self._param_groups(),
       lr=self.config.optim.lr,
       betas=(self.config.optim.beta1,
              self.config.optim.beta2),

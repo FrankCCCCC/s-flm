@@ -1,0 +1,6 @@
+type: learned-gamma   # RePlaid / Plaid / VDM: gamma(t) = gamma_0 + (gamma_1 - gamma_0) * shape(t), all learned (noise_schedules.LearnedGamma)
+gamma_0: -3.0         # initial log(sigma^2 / alpha^2) at the clean end t = 0 (Plaid's default)
+gamma_1: 6.0          # ... at the noisy end t = 1 (Plaid's default)
+alpha_min: null
+alpha_max: null
+adaptive: false

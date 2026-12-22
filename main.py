@@ -642,6 +642,8 @@ def main(config):
     diffusion_model = algo.EFLM
   elif config.algo.name == 'langflow':
     diffusion_model = algo.LangFlow
+  elif config.algo.name == 'replaid':
+    diffusion_model = algo.RePlaid
   elif config.algo.name == 'hflm':
     diffusion_model = algo.HFLM
   elif config.algo.name == 'hbfm':
