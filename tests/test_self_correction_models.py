@@ -1,4 +1,4 @@
-"""Self-correction training of DUO, S-FLM and EFLM (`training.self_correction`):
+"""Self-correction training of DUO, S-FLM, EFLM and RePlaid (`training.self_correction`):
 the bridge runs toward the model's own prediction f_theta(z_0) at the state its
 sampler starts from (pure noise at the noisiest trained time, the prompt
 pinned), the loss stays against the data. HBFM's tests: `test_self_correction.py`.
@@ -22,16 +22,19 @@ from test_hbfm import DEVICE, _NoMetrics, needs_gpu
 from trainer import trainer_base
 
 MODELS = {
-  'duo': ('DUO_BASE', ['algo=duo-base', 'model=tiny', 'sampler=ancestral']),
-  'sfm': ('SFM', ['algo=sfm', 'model=tiny-sphere-dit', 'sampler=sfm']),
-  'eflm': ('EFLM', ['algo=eflm', 'model=tiny-sphere-dit', 'sampler=eflm',
+  'duo': ('DUO_BASE', ['algo=duo-base', 'model=tiny', 'sampler=ancestral', 'noise=log-linear']),
+  'sfm': ('SFM', ['algo=sfm', 'model=tiny-sphere-dit', 'sampler=sfm', 'noise=log-linear']),
+  'eflm': ('EFLM', ['algo=eflm', 'model=tiny-sphere-dit', 'sampler=eflm', 'noise=log-linear',
                     'algo.rho_min=1.0', 'algo.rho_max=3.0']),
-  'eflm-gaussian': ('EFLM', ['algo=eflm', 'model=tiny-sphere-dit', 'sampler=eflm',
+  'eflm-gaussian': ('EFLM', ['algo=eflm', 'model=tiny-sphere-dit', 'sampler=eflm', 'noise=log-linear',
                              'algo.rho_min=1.0', 'algo.rho_max=3.0',
                              'algo.forward_type=gaussian']),
+  'replaid': ('RePlaid', ['algo=replaid', 'model=tiny-sphere-dit', 'sampler=replaid',
+                          'noise=learned-gamma', '+model.embed_dim=16',
+                          '+model.prompt_embed=true']),
 }
 COMMON = [
-  'data=sudoku', 'noise=log-linear', 'training.self_correction=True',
+  'data=sudoku', 'training.self_correction=True',
   'model.hidden_size=64', 'model.n_heads=4', 'model.cond_dim=32',
   'model.n_blocks=2', 'model.length=8', 'model.dropout=0.0',
   'loader.global_batch_size=4', 'loader.batch_size=4',
