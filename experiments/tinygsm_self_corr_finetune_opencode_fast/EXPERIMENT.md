@@ -170,3 +170,21 @@ outputs). Kept on ch2263: the S-FLM init copy and the 2 eval caches (G3 DUO eval
   Requeue=1` (same GPU models as kc-03 / kc-02, so eval batch 8 / 16 as before). First ones on sun-compute-01 (A6000),
   ju-compute-01 (A5000), marschner-compute-03 (A6000); one preempted on davis-compute-02 and requeued (Restarts=1).
   sweep.py unchanged (a DUO eval job resubmitted by --stage train goes to desa only).
+- 2026-12-21 16:30 EST: 43 eval GPUs busy (20 desa + 23 `gpu`: A5000 brandal / davis-02 / ju-01, A6000 klara / sun-01 /
+  sun-03 / marschner-03 / lil-04 / nikola-15 / portal-01; all sampling, 1 preemption requeued). 802 results (604 DUO),
+  64 DUO ckpts with cells to do. G3 259304 / 259305 (hard sc g1.0 t0.8 c-3000 / c-2000) now duplicate 281512 / 281509,
+  which run on `gpu` -> asked the user whether to cancel them.
+- 2026-12-21 18:30 EST: 57 eval GPUs busy (20 desa + 37 `gpu`); every DUO checkpoint left is running or pending
+  (55 running, 9 pending); 1008 results (799 DUO). The 64 pending S-FLM e2 jobs got the same scontrol update with
+  Features=a6000 (S-FLM e2 stays on A6000, as kc-02) + ExcNodeList adds kuleshov-compute-03. ch2263's interactive
+  230925 ended; nlplarge-compute-01 still draining (6 A100s other users). G3 259304 / 259305 still pending.
+- 2026-12-21 20:25 EST: 1267 results (993 DUO, 274 S-FLM); 74 eval jobs running (57 DUO, 17 S-FLM), 36 pending; no failures. G3 jobs 259304 / 259305 (duplicates of desa 281512 / 281509, running on `gpu`) cancelled with the user's yes; the tick may submit up to 2 new G3 DUO jobs for still-pending desa checkpoints (by design). User: S-FLM e2 on desa or `gpu` A6000 both fine, finish asap; every desa / `gpu` A5000 + A6000 busy, G3 B200s 16/16 busy, so nothing idle to add.
+- 2026-12-21 20:30 EST: 1281 results (1007 DUO, 274 S-FLM); tick submitted G3 264769 (DUO hard sc g0.9 t0.8 c-6000) / 264770 (hard sc g1.0 t1.0 c-2000), both pending at Priority; no failures.
+- 2026-12-21 22:30 EST: S-FLM COMPLETE (340 / 340 incl. init). DUO 1221 / 1700, 55 eval jobs running (16 desa, 39 `gpu`), none pending, every unfinished checkpoint has a job; no failures. G3 264769 / 264770 still pending; their desa twins 281534 / 281518 started 21:12 / 21:42 on `gpu` / desa, so the G3 jobs are duplicates again (not cancelled: needs the user's yes).
+- 2026-12-22 00:30 EST: DUO 1393 / 1700; 54 eval jobs running (18 desa, 36 `gpu`), none pending; no failures; G3 264769 / 264770 still pending.
+- 2026-12-22 02:30 EST: DUO 1524 / 1700; 52 eval jobs running (20 desa, 32 `gpu`), none pending; no failures; G3 264769 / 264770 still pending.
+- 2026-12-22 04:30 EST: DUO 1636 / 1700; 30 eval jobs running (12 desa, 18 `gpu`), none pending; no failures; G3 264769 / 264770 still pending.
+- 2026-12-22 06:30 EST: DUO 1684 / 1700; 9 eval jobs running (1 desa, 8 `gpu`), none pending; no failures; G3 264769 / 264770 still pending.
+- 2026-12-22 08:30 EST: DUO 1694 / 1700; 2 eval jobs running (281518 desa, 281499 `gpu`); no failures; G3 264769 / 264770 still pending.
+- 2026-12-22 10:30 EST: DUO 1697 / 1700; 281518 done; 281499 (hard sc g1.0 t0.5 c-1000, the last 3 cells) was preempted on `gpu`, restarted 08:33 on desa kuleshov-compute-03; no failures; report.py written. G3 264769 / 264770 still pending.
+- 2026-12-22 13:35 EST: COMPLETE, 2040 / 2040 results (1700 DUO, 340 S-FLM incl. init); no failed jobs. report.py + RESULTS.md written. G3 264769 / 264770 never started and are redundant (not cancelled: needs the user's yes).
