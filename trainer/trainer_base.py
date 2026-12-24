@@ -217,13 +217,15 @@ class TrainerBase(L.LightningModule):
     mode = self.config.training.self_correction_target
     if mode == 'random':
       target = self.random_wrong_target(x0[rows], valid_tokens[rows])
+    elif mode == 'wrong_random':
+      target = self.wrong_random_wrong_target(x0[rows], valid_tokens[rows])
     elif mode == 'softmax':
       target = self.predict_from_origin(x0[rows], valid_tokens[rows], soft=True)
     elif mode == 'argmax':
       target = self.predict_from_origin(x0[rows], valid_tokens[rows])
     else:
       raise NotImplementedError(
-        f'training.self_correction_target={mode!r}: expected random, softmax or argmax')
+        f'training.self_correction_target={mode!r}: expected random, wrong_random, softmax or argmax')
     if n == len(x0):
       return target, rows
     # The data rows of a direction target take their word's embedding row,
@@ -250,6 +252,14 @@ class TrainerBase(L.LightningModule):
                       < self.config.training.self_correction_wrong_rate)
     shift = torch.randint(1, num_words, x0.shape, device=x0.device)
     return torch.where(wrong, (x0 - first + shift) % num_words + first, x0)
+
+  def wrong_random_wrong_target(self, x0, valid_tokens):
+    """`random_wrong_target` on the positions the model's own prediction
+    (`predict_from_origin`) gets wrong: each takes a uniformly random wrong
+    word with probability `training.self_correction_wrong_rate`, every other
+    position keeps the data."""
+    wrong = self.predict_from_origin(x0, valid_tokens) != x0
+    return torch.where(wrong, self.random_wrong_target(x0, valid_tokens), x0)
 
   @property
   def ctx_cached_len(self) -> int:
