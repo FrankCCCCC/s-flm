@@ -11,7 +11,8 @@ pinned), the loss stays against the data. HBFM's tests: `test_self_correction.py
     word's), the prompt pinned to the data; `nll` scores the data;
   * `_loss` predicts only in training with the flag on, and every target trains;
   * `training.self_correction_origin_t` < 1 predicts from the data bridge instead;
-  * off Sudoku the random target puts wrong words on the answer positions.
+  * off Sudoku the random target puts wrong words on the answer positions;
+  * the wrong_random target does so only where the prediction is wrong.
 
 They need a GPU (the DiT's flash_attn kernels), like `test_hbfm.py`.
 """
@@ -199,7 +200,7 @@ def test_only_training_with_the_flag_uses_the_prediction(monkeypatch, name):
 
 
 @needs_gpu
-@pytest.mark.parametrize('mode', ['argmax', 'softmax', 'random'])
+@pytest.mark.parametrize('mode', ['argmax', 'softmax', 'random', 'wrong_random'])
 @pytest.mark.parametrize('name', MODELS)
 def test_every_target_trains_the_model(monkeypatch, name, mode):
   model = _build(monkeypatch, name, [f'training.self_correction_target={mode}'])
@@ -281,3 +282,29 @@ def test_random_target_off_sudoku_puts_wrong_words_on_the_answer_only(monkeypatc
   replaced = target[changed & (x == 0)]
   counts = torch.bincount(replaced, minlength=model.vocab_size)
   assert counts[0] == 0 and (counts[1:] > 0).all()                        # any other word, never itself
+
+
+@needs_gpu
+@pytest.mark.parametrize('name', MODELS)
+def test_wrong_random_target_corrupts_the_wrongly_predicted_blank_cells_only(monkeypatch, name):
+  model = _build(monkeypatch, name, ['training.self_correction_target=wrong_random',
+                                     'training.self_correction_wrong_rate=0.3'])
+  tok = model.tokenizer
+  row = torch.tensor([1, 2, 3, 4, 5, 6, 7, 8, 9] * 9)
+  grid = torch.cat([torch.cat([row[i:i + 9], torch.tensor([tok.row_separator_id])]) for i in range(0, 81, 9)])[:-1]
+  blank_cells = (grid != tok.row_separator_id) & (torch.arange(len(grid)) % 2 == 0)
+  puzzle = torch.where(blank_cells, tok.empty_token_id, grid)
+  bos = torch.tensor([tok.bos_token_id])
+  x = torch.cat([bos, puzzle, bos, grid]).repeat(2000, 1).to(DEVICE)
+  blank = torch.zeros_like(x, dtype=torch.bool)
+  blank[:, tok.prompt_len:] = blank_cells.to(DEVICE)
+  missed = torch.rand(x.shape, device=DEVICE) < 0.5                       # wrong on clues and separators too
+  prediction = torch.where(missed, x % 9 + 1, x)
+  missed = prediction != x
+  monkeypatch.setattr(model, 'predict_from_origin', lambda *a: prediction)
+  target, _ = model._self_correction_target(x, torch.ones_like(x))
+  changed = target != x
+  assert not changed[~(blank & missed)].any()                             # right cells, clues, separators keep the data
+  assert abs(changed[blank & missed].float().mean().item() - 0.3) < 0.01
+  assert ((target[changed] >= 1) & (target[changed] <= 9)).all()
+  assert len(target[changed & (x == 5)].unique()) == 8                    # any wrong digit, not only the predicted one
