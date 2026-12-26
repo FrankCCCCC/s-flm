@@ -180,6 +180,7 @@ outputs
 outputs/
 papers
 papers/
+writeups/
 eval_runs
 eval_runs/
 checkpoints/
