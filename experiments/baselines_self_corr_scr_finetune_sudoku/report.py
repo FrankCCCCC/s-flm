@@ -14,7 +14,7 @@ REF = f'{SFM_OUT}/baselines_self_corr_finetune_sudoku'
 BASE = f'{SFM_OUT}/baselines_self_corr_pretrain_sudoku'
 RESULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'RESULTS.md')
 METHODS = ['duo', 'sfm', 'replaid', 'eflm']
-RATES = ['0.05', '0.10', '0.15', '0.20', '0.30', '0.40', '0.50']
+RATES = ['0.05', '0.10', '0.15', '0.20', '0.30', '0.40', '0.50', '0.60', '0.70', '0.80', '0.90', '1.0']
 SC = {'1.0': 'sc', '0.9': 'sc-g0.9', '0.5': 'sc-g0.5'}   # gamma -> argmax arm of the reference experiment
 SCR = [f'scr-g{g}-w{w}' for g in SC for w in RATES]
 STEPS = [5000, 10000]
@@ -66,7 +66,7 @@ def best_arm(arms, m, e, step, seeds):
 
 
 def held_out(arms, m, e, step):
-  """Each seed's accuracy of the arm picked on the OTHER two seeds: the best-of-21 pick without its selection bias."""
+  """Each seed's accuracy of the arm picked on the OTHER two seeds: the best-of-36 pick without its selection bias."""
   out = []
   for i in range(len(SEEDS)):
     a = best_arm(arms, m, e, step, [j for j in range(len(SEEDS)) if j != i])

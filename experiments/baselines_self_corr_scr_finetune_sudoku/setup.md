@@ -40,7 +40,7 @@ Refer to experiments/baselines_self_corr_finetune_sudoku and experiments/baselin
   - Self Correction Config
     - SELF_CORRECTION: True
     - SELF_CORRECTION_TARGET: {random}
-    - SELF_CORRECTION_WRONG_RATE (only for `SELF_CORRECTION_TARGET=random`): {0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50}
+    - SELF_CORRECTION_WRONG_RATE (only for `SELF_CORRECTION_TARGET=random`): {0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.0}
   - $\gamma_t$ schedule (share of boards on the self-correction bridge at step $t$)
     - `ctrl` (original loss): {SELF_CORRECTION: False}
     - Soft mixing from fine-tune step 0, $\gamma_t=\gamma$

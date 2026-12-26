@@ -12,6 +12,8 @@ EFLM+auto+trunc? Orchestration: `sweep.py`; tables: `report.py` -> `RESULTS.md`;
   words. So `scr` needs no extra forward pass, but its errors are not the model's errors.
 - **Grid.** 4 models x w {0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50} x gamma {1.0, 0.9, 0.5} (share of the boards on
   that bridge, from step 0) x seeds {1, 2, 3} = 252 runs. Arm names: `scr-g<gamma>-w<w>`.
+- **Added 2026-12-24 (user).** w {0.60, 0.70, 0.80, 0.90, 1.0} on the same gammas, seeds and models = 180 more runs. At
+  w 1.0 no blank cell keeps its right digit.
 - **Same recipe as the reference** (`../baselines_self_corr_finetune_sudoku`, whose sweep is imported): init = the same
   method's and seed's `ctrl` 20k checkpoint of the pretrain experiment; 10k steps, batch 256, LR 3e-4 cosine, EMA
   0.9999, bf16.
@@ -24,7 +26,7 @@ EFLM+auto+trunc? Orchestration: `sweep.py`; tables: `report.py` -> `RESULTS.md`;
 
 ## Reading the comparison
 
-`scr` has 21 arms and `sc` has 3, all scored on the same boards, so the best `scr` mean is inflated by the choice.
+`scr` has 36 arms (21 before the added rates) and `sc` has 3, all scored on the same boards, so the best `scr` mean is inflated by the choice.
 `RESULTS.md` therefore also gives the accuracy of the arm picked on the other two seeds, for both targets. The boards
 are the same for all seeds, so this removes the seed part of the bias only.
 
@@ -39,5 +41,6 @@ are the same for all seeds, so this removes the seed part of the bias only.
 One GPU per run (3090 / A5000 / A40) in Unicorn's preemptible `gpu` partition, about 1.2 h each (training + 4 evals),
 so about 300 GPU-hours. desa's own Ampere GPUs are reached through the same partition when free. G3 is only reachable
 through ch2263's single GPU and is not used. Checkpoints: 1.7 GB per run, about 430 GB. Launched 2026-12-22 01:07 EST,
-complete by 10:23 EST the same day (252 + 3 runs).
+complete by 10:23 EST the same day (252 + 3 runs). The 180 added runs: 2026-12-24, 10:18-14:08 EST, on more GPU
+types (24 GB or more), another ~310 GB of checkpoints.
 The GPU type differs between cells, which redraws E-FLM's sampled boards (~1 point of noise).

@@ -27,10 +27,14 @@ import sweep as ref  # noqa: E402
 PROJECT = 'baselines_self_corr_scr_finetune_sudoku'
 LOGS = f'{ref.REPO}/experiments/{PROJECT}/logs'
 OUT = f'{ref.SFM_HOME}/outputs/{PROJECT}'
-SBATCH = {**ref.SBATCH, 'constraint': '3090|a5000|a40'}
+# GPU types and time limit as in ../baselines_self_corr_scwr_finetune_sudoku (the cells of 2026-12-22: 3090|a5000|a40, 24 h).
+# kuleshov-compute-02: desa's A6000s are kept for large models; the other two cannot read /share/desa/nfs02
+SBATCH = {**ref.SBATCH, 'constraint': '3090|a5000|a40|a6000|a5500|6000ada|l40s|a100|h100',
+          'exclude': 'yu-compute-01,ellis-compute-02,kuleshov-compute-02'}
 
 LR = '3e-4'
-RATES = ('0.05', '0.10', '0.15', '0.20', '0.30', '0.40', '0.50')
+RATES = ('0.05', '0.10', '0.15', '0.20', '0.30', '0.40', '0.50',
+         '0.60', '0.70', '0.80', '0.90', '1.0')   # second row: added by the user, 2026-12-24
 GAMMAS = ('1.0', '0.9', '0.5')
 STAGES = {   # (method, arm, seed); one seed of the whole grid before the next
   'check': [(m, 'sc', 1) for m in ('duo', 'sfm', 'eflm')],
@@ -70,7 +74,7 @@ def main():
     if args.dry_run:
       print(f'  [dry] {name}\n{textwrap.indent(text, "      ")}')
       continue
-    slurm = Slurm(job_name=name, time='24:00:00', output=f'{LOGS}/{name}_%j.log', **SBATCH)
+    slurm = Slurm(job_name=name, time='3:00:00', output=f'{LOGS}/{name}_%j.log', **SBATCH)
     print(f'  submitted {name}: job {slurm.sbatch(text)}')
   print(f'stage {args.stage}: {n} jobs')
 
