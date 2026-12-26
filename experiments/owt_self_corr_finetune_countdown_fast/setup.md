@@ -1,0 +1,77 @@
+## GOAL
+
+Load the released pre-trained checkpoints of DUO, S-FLM, MDLM and AR (pre-trained on OWT, then fine-tuned on Countdown, https://huggingface.co/FrankCCCCC/owt_tinygsm_code_countdown_finetune)
+. Fine-tune (SFT) all four and self-correct DUO and S-FLM on Countdown and Countdown pass@k=0 hard subset and evaluate on Countdown test set with hyperparameters set from related work for a fair comparison. I want to know how much improvement does the self correction fine-tuning bring in comparison to SFT fine-tuning; also test how `sampler.last_step_evidence` and `sampler.posterior_decode_weight` affect the results.
+
+- Countdown: Use dataloader.py to prepare it
+- Countdown pass@k=0 hard subset: Let k=5, Download the pass@5=0 hard subset for Countdown from https://huggingface.co/datasets/FrankCCCCC/self_corr_data_cache/tree/main. Let DUO: `owt_pretrained/countdown_finetune/hard_k5_seed{seed}/duo` and S-FLM: `owt_pretrained/countdown_finetune/hard_k5_seed{seed}/sfm`.
+
+## Countdown Fine Tune Exp: Setting Up
+
+- Training
+     - Init from Huggingface: https://huggingface.co/FrankCCCCC/owt_tinygsm_code_countdown_finetune (directory: owt_countdown_finetune; `INIT_CKPT`; not `/share/desa/nfs02/sc3379/sfm_home/outputs/owt_countdown_finetune`, an older seed-1 run): the CountDown SFT of the TinyGSM release, `experiments/owt_countdown_finetune`, seed {1,2,3}, latest (final-step) checkpoint of each seed, used for both the hard subset and the init
+        - DUO: `owt_countdown_finetune/duo_seed{seed}/checkpoints/`: seed 1 ``, seed 2 ``, seed 3 ``
+        - S-FLM+trunc+ada: `owt_countdown_finetune/sfm_seed{seed}/checkpoints/`: seed 1 ``, seed 2 ``, seed 3 ``
+        - MDLM: `owt_countdown_finetune/mdlm_seed{seed}/checkpoints/`: seed 1 ``, seed 2 ``, seed 3 ``
+        - AR: `owt_countdown_finetune/ar_seed{seed}/checkpoints/`: seed 1 ``, seed 2 ``, seed 3 ``
+    - Data: 
+        - `data.tokenizer_name_or_path=HuggingFaceTB/SmolLM-135M model.length=512`
+        - Training:
+            - Full: `data=countdown`
+            - pass@5=0 Hard Subset: Download from https://huggingface.co/datasets/FrankCCCCC/self_corr_data_cache/tree/main, 
+                - DUO: `owt_pretrained/countdown_finetune/hard_k5_seed{seed}/duo`
+                - S-FLM: `owt_pretrained/countdown_finetune/hard_k5_seed{seed}/sfm`
+        - Evaluation:
+            - Countdown test set: `data=countdown-test data.test_size=1000` (a fixed 1,000-problem subset)
+    - AdamW: LR: 1e-4, constant after 125-step warmup, β 0.9 / 0.999 on every parameter; weight decay 0.
+    - Training Steps: **1k**, Batch Size: **1024**, Max Seq Len: **512**, bf16, EMA 0.9999 (continued from the init: EMA num_updates = its SFT steps)
+    - 3 random seed: {1, 2, 3}
+    - All other config remain default, same as papers/Language Modeling with Hyperspherical Flows.pdf (`scripts/train/countdown/{duo,sfm,mdlm,ar}.sh`)
+    - Checkpoint every 100 steps
+
+---
+
+## Countdown Fine Tune Exp: Setting Up
+
+- Arms:
+    - `ctrl` (original loss) control group: Fine tune 4 models with original SFT loss as control group baseline
+        - SELF_CORRECTION: False
+    - `sc`: Self-Correction fine tuning group: Fine tune S-FLM and DUO with self correction loss.
+        - SELF_CORRECTION: True
+        - SELF_CORRECTION_TARGET: argmax
+        - SELF_CORRECTION_GAMMA: {1.0, 0.9}
+        - SELF_CORRECTION_RAMP: [0, 0]
+        - Schedule Sampling \tau: {0.5, 0.8, 1.0}
+
+---
+
+## Countdown Fine Tune Exp: Setting Up
+
+- Evaluation 1: Countdown test accuracy (`mode=countdown_eval, data=countdown-test data.test_size=1000`), sampling steps: {256}, EMA weights, at step 0, 500, 1k, 1.5k
+    - S-FLM: 
+        - Exact-velocity, top_k_v = -1 (avg across vocab)
+        - Greedy decoding for last sampling step
+    - DUO
+        - TEMPERATURE: 1.0
+        - NOISE_REMOVAL: greedy
+        - `sampler.last_step_evidence`: {0, 0.4, 0.45, 0.5, 1.0}
+    - MDLM
+        - TEMPERATURE: 1.0
+        - NOISE_REMOVAL: greedy
+    - AR: 
+        - TEMPERATURE: 1.0
+
+- Evaluation 2: Countdown test accuracy (`mode=countdown_eval, data=countdown-test data.test_size=1000`), sampling steps: {256}, EMA weights, at step 0, 500, 1k, 1.5k, top-1
+    - S-FLM: 
+        - Exact-velocity, top_k_v = 1 (top 1)
+        - Greedy decoding for last sampling step
+    - DUO
+        - TEMPERATURE: 1e-3
+        - NOISE_REMOVAL: greedy
+        - `sampler.posterior_decode_weight` (`sampler.posterior_decode=True`; w 0 = `False`): {0, 0.4, 0.45, 0.5, 1.0}
+    - MDLM
+        - TEMPERATURE: 1e-3
+        - NOISE_REMOVAL: greedy
+    - AR: 
+        - TEMPERATURE: 1e-3
+        - Greedy
