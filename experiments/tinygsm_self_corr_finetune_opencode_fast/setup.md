@@ -1,17 +1,19 @@
 ## GOAL
 
-Load the released pre-trained checkpoints of DUO, S-FLM, MDLM and AR (pre-trained on TinyGSM, then fine-tuned on OpenCoder, https://huggingface.co/FrankCCCCC/owt_tinygsm_code_countdown_finetune)
+Load the released pre-trained checkpoints of DUO, S-FLM, MDLM and AR (pre-trained on TinyGSM, then fine-tuned on OpenCoder, https://huggingface.co/FrankCCCCC/owt_tinygsm_code_countdown_finetune, directory: tinygsm_opencode_finetune)
 . Fine-tune (SFT) all four and self-correct DUO and S-FLM on OpenCoder and OpenCoder pass@k=0 hard subset and evaluate on HumanEval and the OpenCoder held-out problems with hyperparameters set from related work for a fair comparison. I want to know how much improvement does the self correction fine-tuning bring in comparison to SFT fine-tuning; also test how `sampler.last_step_evidence` and `sampler.posterior_decode_weight` affect the results.
 
 - OpenCoder: Use dataloader.py to prepare it (OpenCoder-LLM/opc-sft-stage2, 1000 problems held out: `data.heldout_size=1000`)
-- OpenCoder pass@k=0 hard subset: Let k=5, Download the pass@5=0 hard subset for OpenCoder from https://huggingface.co/datasets/FrankCCCCC/self_corr_data_cache/tree/main. Let DUO: `tinygsm_pretrained/opencode_finetune/hard_k5/duo` and S-FLM: `tinygsm_pretrained/opencode_finetune/hard_k5/sfm`.
+- OpenCoder pass@k=0 hard subset: Let k=5, Download the pass@5=0 hard subset for OpenCoder from https://huggingface.co/datasets/FrankCCCCC/self_corr_data_cache/tree/main. Let DUO: `tinygsm_pretrained/opencode_finetune/hard_k5_seed{seed}/duo` and S-FLM: `tinygsm_pretrained/opencode_finetune/hard_k5_seed{seed}/sfm`.
 
 ## OpenCoder Fine Tune Exp: Setting Up
 
+<!-- Check the checkpoint and hard subset generation -->
+
 - Training
-    - Init from `/share/desa/nfs02/sc3379/sfm_home/outputs/` (not on HF; `FINETUNE_PATH`): the OpenCoder SFT of the TinyGSM release, `experiments/tinygsm_opencode_finetune`, seed 1, latest converged checkpoint
-        - DUO: `tinygsm_opencode_finetune/duo_seed1/checkpoints/ep677_step151875_val0.1047.ckpt` (151,875)
-        - S-FLM+trunc+ada: `tinygsm_opencode_finetune/sfm_seed1/checkpoints/ep454_step101250_val0.4174.ckpt` (101,250)
+    - Init from `/share/desa/nfs02/sc3379/sfm_home/outputs/` (or from Huggingface: https://huggingface.co/FrankCCCCC/owt_tinygsm_code_countdown_finetun; direcotry: owt_countdown_finetune; `FINETUNE_PATH`): the OpenCoder SFT of the TinyGSM release, `experiments/tinygsm_opencode_finetune`, seed {1,2,3}, latest converged checkpoint respectively
+        - DUO: `tinygsm_opencode_finetune/duo_seed{seed}/checkpoints/{pick the best checkpoint with lowest valid loss}`
+        - S-FLM+trunc+ada: `tinygsm_opencode_finetune/sfm_seed{seed}/checkpoints/{pick the best checkpoint with lowest valid loss}`
         - MDLM: (no SFT checkpoint yet)
         - AR: (no SFT checkpoint yet)
     - Data: 
@@ -19,8 +21,8 @@ Load the released pre-trained checkpoints of DUO, S-FLM, MDLM and AR (pre-traine
         - Training:
             - Full: `data=opencoder data.heldout_size=1000`
             - pass@5=0 Hard Subset: Download from https://huggingface.co/datasets/FrankCCCCC/self_corr_data_cache/tree/main, 
-                - DUO: `tinygsm_pretrained/opencode_finetune/hard_k5/duo`
-                - S-FLM: `tinygsm_pretrained/opencode_finetune/hard_k5/sfm`
+                - DUO: `tinygsm_pretrained/opencode_finetune/hard_k5_seed{seed}/duo`
+                - S-FLM: `tinygsm_pretrained/opencode_finetune/hard_k5_seed{seed}/sfm`
         - Evaluation:
             - HumanEval: `data=humaneval`
             - OpenCoder held-out problems: `data=opencoder-heldout data.heldout_size=1000`
