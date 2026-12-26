@@ -1,7 +1,7 @@
 #!/bin/bash
 # Launch the two self-correction experiments, experiments/{owt,tinygsm}_self_corr_finetune_countdown_fast (run on the
 # login node), for gpt2 / 1024 (OWT) and SmolLM-135M / 512 (TinyGSM):
-#   1. the countdown data caches with 1000 held-out problems: databench/countdown/prep_data.py on a compute node (an
+#   1. the Countdown data caches (SFT, 1000-problem test subset): databench/countdown/prep_data.py on a compute node (an
 #      existing cache is loaded, not rebuilt)
 #   2. the training problems the pass@5 = 0 hard subsets are chosen from: databench/countdown/hard_subset.py pool on a
 #      compute node (an existing pool is kept)
@@ -27,8 +27,8 @@ run() {   # a CPU step on a compute node of the partition
 
 for x in "owt gpt2 1024" "tinygsm HuggingFaceTB/SmolLM-135M 512"; do
   read -r PRE TOKENIZER LENGTH <<< "${x}"
-  ARGS=(--tokenizer "${TOKENIZER}" --length "${LENGTH}" --heldout_size 1000 --cache_dir "${CACHE}")
-  run databench/countdown/prep_data.py "${ARGS[@]}"
+  ARGS=(--tokenizer "${TOKENIZER}" --length "${LENGTH}" --cache_dir "${CACHE}")
+  run databench/countdown/prep_data.py "${ARGS[@]}" --test_size 1000
   run databench/countdown/hard_subset.py pool --pool "${POOLS}/${PRE}_countdown_finetune/pool_k5" "${ARGS[@]}"
 done
 
